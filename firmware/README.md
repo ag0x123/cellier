@@ -80,7 +80,17 @@ The app path comes before the flags; xtask is particular about that.
 burner with no gate on it. The feature has to be named explicitly, which is why the command
 above is spelled out rather than deferring to that script.
 
-Two things the patch had to work out, neither of them obvious from the error messages:
+Three things the patch had to work out, none of them obvious from the error messages:
+
+- **The pin read has to go through the HAL server, not the hardware.** The first version
+  mapped the IOX block the way a driver does, with `Iox::new(HW_IOX_BASE as *mut u32)` —
+  which is a *physical* address. In an app that is an unmapped dereference: the process
+  faults and is killed, while the USB interface stays enumerated because the USB service is
+  a different process. The board then answers nothing at all, including `get-version`, and
+  looks wedged rather than crashed. `bao1x-hal-service` has claimed that page anyway, and
+  it exposes `ConfigureIox` / `GetGpioBank` over IPC; `bao1x_api::iox::IoxHal` is the
+  client. That is both the correct way and the only one that works.
+
 
 - `bao1x-hal` needs its own `board-dabao` flag to get `utralib/bao1x`, or two dozen
   unresolved `utra::` imports come out of a crate nobody asked to change.
@@ -88,8 +98,8 @@ Two things the patch had to work out, neither of them obvious from the error mes
   with `std`. Without `utralib/std` the build fails on a type that is simply `#[cfg]`'d
   out.
 
-Both are expressed in the `require-press` feature rather than in the dependency line, since
-`dep/feature` syntax is only legal in a `[features]` table.
+The last two are expressed in the `require-press` feature rather than in the dependency
+line, since `dep/feature` syntax is only legal in a `[features]` table.
 
 `--feature usb-bao1x/generic-hid` is not optional: without it the board comes up as the
 updater, exposing a mass-storage vdisk and **no HID interface at all**, which is how the
@@ -103,8 +113,8 @@ Not done here, by instruction. Three images are in `out/`:
 | File | What | sha256 |
 |---|---|---|
 | `loader.uf2` | bootloader | `c6a90787…81bd` |
-| `xous.uf2` | kernel and services, built with `usb-bao1x/generic-hid` | `60661561…f95de` |
-| `apps.uf2` | the burner itself, with the press gate | `8278287e…3fa59` |
+| `xous.uf2` | kernel and services, built with `usb-bao1x/generic-hid` | `22275e07…6267` |
+| `apps.uf2` | the burner itself, with the press gate | `03e28f68…ff43` |
 
 xous-core's own instruction is to **copy all three the first time**, so loader, kernel and
 apps are at one revision; after that, `apps.uf2` alone is enough as long as the other two
@@ -116,12 +126,35 @@ feature, so this is a three-file update.
 3. **Eject the drive properly**, or `sync`, before letting it boot. The Baochip README is
    explicit about this, and a half-written image is the one failure here that is tedious to
    recover from.
-4. Check it came up as a signer rather than the updater:
+4. **Type `boot` on the serial console.** See below — on this board the bootloader waits
+   rather than booting, so a freshly flashed image looks exactly like a failed flash.
+5. Check it came up as a signer rather than the updater:
    `tools/eth_client.py --hid get-version`. The signing image is product `0x6197`; if it is
    still `0x6196` with a mass-storage volume, it is in the updater.
 5. Then, from this repo: `./scripts/dabao-check.sh` — it deploys a vault whose Dabao is
    whatever address the board reports, has the board sign that vault's `SetPolicy` digest,
    and sends it. If `setPolicy` goes through, the chain's own ecrecover matched the device.
+
+### `bootwait` is on, so the board stops in the bootloader
+
+After flashing, this board came up as product `0x6196` with `BAOCHIP` mounted and **no HID
+interface** — which reads exactly like a flash that did not take. It was not: the image was
+fine and signed (`audit` reports `Next stage: key 3/3 (dev ) -> 60060000`, and developer
+mode is on). The bootloader was simply waiting.
+
+```sh
+screen /dev/cu.usbmodem<serial>1      # the CDC console the bootloader exposes
+audit                                  # board, keys, partitions — all fine
+bootwait check                         # => "bootwait is Enable"   ← this is the reason
+boot                                   # boots Xous; HID appears as 0x6197 'Dabao HID'
+```
+
+The console, the `BAOCHIP` volume and the mass-storage interface all disappear the moment
+it boots, because the kernel takes USB over — so their absence is the sign that it worked.
+
+`bootwait disable` makes it boot on its own at power-up. It is worth knowing which state
+the board is in before changing it: with `bootwait` enabled, every power cycle needs a
+`boot` typed at the console.
 
 **This image will not sign without a press.** If a request seems to hang for ten seconds
 and then comes back `user-rejected`, that is the gate working, not a fault.

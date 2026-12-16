@@ -56,10 +56,10 @@ index cbcfdaa..92adfc5 100644
   "getrandom 0.2.12",
   "keystore-api",
 diff --git a/dabao-app-eth-burner/Cargo.toml b/dabao-app-eth-burner/Cargo.toml
-index 0a52cb9..0f255e2 100644
+index 0a52cb9..4e1e489 100644
 --- a/dabao-app-eth-burner/Cargo.toml
 +++ b/dabao-app-eth-burner/Cargo.toml
-@@ -37,10 +37,23 @@ bao1x-api = { path = "../../xous-core/libs/bao1x-api", optional = true, features
+@@ -37,10 +37,24 @@ bao1x-api = { path = "../../xous-core/libs/bao1x-api", optional = true, features
  keystore-api = { path = "../../xous-core/libs/keystore-api", optional = true, features = ["gen2", "app-keys"] }
  xous-ipc = { version = "0.10.11", optional = true }
  utralib = { version = "0.1.27", optional = true, default-features = false }
@@ -79,6 +79,7 @@ index 0a52cb9..0f255e2 100644
 +    "bao1x-hal/std",
 +    "utralib/std",
 +    "board-dabao",
++    "bao1x-api/std",
 +]
  
  [patch.crates-io]
@@ -118,10 +119,10 @@ index 49e8b55..da34e07 100644
              error(ErrorCode::Internal, &e.to_string())
 diff --git a/dabao-app-eth-burner/src/press.rs b/dabao-app-eth-burner/src/press.rs
 new file mode 100644
-index 0000000..c69cc4e
+index 0000000..1e963bf
 --- /dev/null
 +++ b/dabao-app-eth-burner/src/press.rs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,117 @@
 +//! Require a physical press on the PROG button before the device will sign.
 +//!
 +//! The burner's own README is blunt about what it is: "Anyone who can reach the USB port
@@ -134,30 +135,38 @@ index 0000000..c69cc4e
 +//!
 +//! PROG is PC13, which is also the USB SE0 drive. `bao1x_hal::board::dabao` says so in
 +//! as many words: `setup_usb_pins` "side-effects the boot switch reading" and
-+//! `setup_boot_pin` "side-effects SE0". Reading the button therefore means turning the
-+//! pad around to an input with its pull-up on, sampling it, and turning it back to an
-+//! output — while a USB interface is live on the other side of it.
++//! `setup_boot_pin` "side-effects SE0". Reading the button means turning the pad around
++//! to an input with its pull-up on, sampling it, and turning it back — while a USB
++//! interface is live on the other side of it.
 +//!
-+//! Everything about that sequence is contained here, in one function, for exactly that
-+//! reason. If a press ever knocks the USB interface over, this is the only place to look.
++//! So the pad is turned around for one sample at a time and put straight back, rather
++//! than being held as an input for the whole ten seconds. Between samples USB has its pin.
 +//!
-+//! ## What is and is not known
++//! ## Everything goes through the HAL server
 +//!
-+//! Known, from the hardware notes: pressing PROG while the burner is running does not
-+//! break USB.
++//! The first version of this mapped the IOX block itself, the way a driver would. On a
++//! dabao image that is wrong twice over: `bao1x-hal-service` has already claimed that
++//! hardware page, and an app that dereferences the physical address faults and is killed —
++//! leaving the USB interface still enumerated, because the USB *service* is a different
++//! process, and the device answering nothing at all. Which is exactly what it did.
 +//!
-+//! Not known, and not verifiable without a board running this image: whether flipping the
-+//! pad's direction mid-session has the same property. The polling loop below restores the
-+//! pad on every exit path, including the timeout, and samples on a slow cadence rather
-+//! than spinning on it.
++//! `IoxHal` is the same operations over IPC to the service that owns the block. It is
++//! both correct and, as it happens, the only thing that works.
++//!
++//! ## Known and not known
++//!
++//! Known from the hardware notes: pressing PROG while the burner runs does not break USB.
++//! Not known until a board runs this: whether a brief direction flip has the same
++//! property. If a press ever drops the link, this function is the only place to look.
 +
 +use crate::protocol::ErrorCode;
 +
 +/// How long the operator has to reach the board.
 +pub const WINDOW_MS: u64 = 10_000;
 +
-+/// How often the pad is sampled. Slow on purpose: the pad is shared with USB SE0, so this
-+/// is the number to raise first if a press ever disturbs the link.
++/// How often the pad is sampled. The pad is shared with USB SE0, so this is the number to
++/// raise first if a press ever disturbs the link: it is the gap during which USB has its
++/// pin uninterrupted.
 +#[cfg(feature = "require-press")]
 +const POLL_MS: u64 = 50;
 +
@@ -186,44 +195,48 @@ index 0000000..c69cc4e
 +
 +#[cfg(feature = "require-press")]
 +pub fn require() -> Result<(), Rejected> {
-+    use bao1x_api::{IoxValue, IoxPort};
++    use bao1x_api::iox::IoxHal;
++    use bao1x_api::{IoxPort, IoxValue, SERVER_NAME_BAO1X_HAL};
 +    use bao1x_hal::board::dabao::{setup_boot_pin, setup_usb_pins};
-+    use bao1x_hal::iox::Iox;
 +
-+    let iox = Iox::new(utralib::generated::utra::iox::HW_IOX_BASE as *mut u32);
++    // Checked before `IoxHal::new()`, which panics rather than returning on a failed
++    // connection — and a panic here kills the app and takes the whole signer down with it.
++    // Refusing to sign is the right failure; dying is not.
++    let names = xous_names::XousNames::new().map_err(|_| Rejected {
++        code: ErrorCode::Internal,
++        message: "no name server: cannot reach the button",
++    })?;
++    if names.request_connection(SERVER_NAME_BAO1X_HAL).is_err() {
++        return Err(Rejected {
++            code: ErrorCode::Internal,
++            message: "no HAL server: cannot read the button",
++        });
++    }
 +
-+    // Turn the pad around to read it. Restored on every path out of this function.
-+    let (port, pin) = setup_boot_pin(&iox);
-+    debug_assert!(matches!(port, IoxPort::PC) && pin == 13);
-+
-+    let deadline = WINDOW_MS / POLL_MS;
++    let iox = IoxHal::new();
 +    let mut low = 0u32;
-+    let mut pressed = false;
 +
 +    log::info!("waiting up to {}ms for a press on PROG", WINDOW_MS);
-+    for _ in 0..deadline {
-+        // The pad has its pull-up on, so a press reads low.
-+        if iox.get_gpio_pin(port, pin) == IoxValue::Low {
++    for _ in 0..(WINDOW_MS / POLL_MS) {
++        // Turn the pad around, take one sample, give it straight back to USB. The pad has
++        // its pull-up on while it is an input, so a press reads low.
++        let (port, pin) = setup_boot_pin(&iox);
++        debug_assert!(matches!(port, IoxPort::PC) && pin == 13);
++        let level = iox.get_gpio_pin_value(port, pin);
++        setup_usb_pins(&iox);
++
++        if level == IoxValue::Low {
 +            low += 1;
 +            if low >= SETTLE {
-+                pressed = true;
-+                break;
++                log::info!("press registered");
++                return Ok(());
 +            }
 +        } else {
 +            low = 0;
 +        }
-+        xous::yield_slice();
 +        std::thread::sleep(std::time::Duration::from_millis(POLL_MS));
 +    }
 +
-+    // Give USB its pin back before returning, whatever happened.
-+    setup_usb_pins(&iox);
-+
-+    if pressed {
-+        log::info!("press registered");
-+        Ok(())
-+    } else {
-+        log::info!("no press within the window: refusing to sign");
-+        Err(Rejected { code: ErrorCode::UserRejected, message: "no button press within 10s" })
-+    }
++    log::info!("no press within the window: refusing to sign");
++    Err(Rejected { code: ErrorCode::UserRejected, message: "no button press within 10s" })
 +}
