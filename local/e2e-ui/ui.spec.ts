@@ -44,6 +44,7 @@ async function injectWallet(page: Page, rpc: string, account: string): Promise<v
   )
 }
 
+/** @param factory '' to leave the chain without one, so the Deploy factory path shows up. */
 async function seedSettings(page: Page, rpc: string, factory: string): Promise<void> {
   await page.addInitScript(
     ({ rpc, factory, chainId }) => {
@@ -56,22 +57,79 @@ async function seedSettings(page: Page, rpc: string, factory: string): Promise<v
   )
 }
 
-const step = (page: Page, name: string) => page.locator('.steps li', { hasText: name })
+/** Every demo chain at the same node, for driving the multi-chain form. */
+async function seedAllChains(page: Page, rpc: string, factory: string): Promise<void> {
+  await page.addInitScript(
+    ({ rpc, factory }) => {
+      localStorage.setItem(
+        'cellier.settings.v1',
+        JSON.stringify([
+          { chainId: 11155111, label: 'Sepolia', rpc, factory },
+          { chainId: 84532, label: 'Base Sepolia', rpc, factory },
+          { chainId: 421614, label: 'Arbitrum Sepolia', rpc, factory },
+        ]),
+      )
+    },
+    { rpc, factory },
+  )
+}
 
-test('the page comes up with the beta pill and the first step', async ({ page }) => {
+const step = (page: Page, name: string) => page.locator('.steps li', { hasText: name })
+const primary = (page: Page) => page.locator('.card .row .btn.primary')
+
+/** Connect the wallet and the in-page DEV key, and leave only Sepolia ticked. */
+async function connect(page: Page, { soloChain = true } = {}): Promise<void> {
+  await page.getByRole('button', { name: 'Connect wallet' }).click()
+  await expect(page.locator('.chip.on').first()).toContainText('wallet')
+
+  await page.getByText('No device? Sign with a key in this page instead').click()
+  await page.getByPlaceholder('0x… 32-byte dev key').fill(DEV_KEY)
+  await page.getByRole('button', { name: 'Use software Dabao (DEV)' }).click()
+  await expect(page.locator('.chip.dev')).toContainText('DEV key')
+
+  // Sepolia alone is the one-leaf Merkle case, which must go down the same code path as
+  // three; `soloChain: false` ticks the other two instead.
+  for (const name of ['Base Sepolia', 'Arbitrum Sepolia']) {
+    const chip = page.getByRole('button', { name, exact: true })
+    const on = (await chip.getAttribute('aria-pressed')) === 'true'
+    if (on !== !soloChain) await chip.click()
+  }
+}
+
+test('the page comes up on the site’s styling, at the first step', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: /Cellier/, level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'cellier', level: 1 })).toBeVisible()
   await expect(page.locator('.pill')).toHaveText('BETA')
   await expect(step(page, 'Connect')).toHaveAttribute('aria-current', 'step')
   await expect(page.locator('.chip', { hasText: 'wallet not connected' })).toBeVisible()
+  await expect(page.locator('.card .n').first()).toHaveText('Step 1 of 8 — Connect')
+  // One primary button per card, and nothing else that looks like one.
+  await expect(primary(page)).toHaveCount(1)
 })
 
 test('the wizard will not advance until each step is actually done', async ({ page }) => {
   // The guard is the whole point of a one-step-at-a-time flow: it should not be possible
   // to arrive at "sign" with nothing to sign.
   await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled()
+  await expect(primary(page)).toBeDisabled()
   await expect(page.getByText('Connect a wallet to continue.')).toBeVisible()
+})
+
+test('a chain with no factory offers to deploy one from the wallet', async ({ page }) => {
+  // No factory address seeded: the tool has to stand one up itself, with no forge in sight.
+  await seedSettings(page, RPC, '')
+  await injectWallet(page, RPC, OWNER)
+  await page.goto('/')
+  await connect(page)
+  await primary(page).click()
+
+  await expect(step(page, 'Vault')).toHaveAttribute('aria-current', 'step')
+  await expect(page.locator('.lines')).toContainText('no factory yet')
+  await expect(primary(page)).toHaveText('Deploy the factory')
+  await primary(page).click()
+
+  await expect(page.locator('.msg.ok')).toContainText(/factory at 0x/, { timeout: 30_000 })
+  await expect(primary(page)).toHaveText(/Create the vault/)
 })
 
 test('a–h: wallet, vault, fund, rules, review, sign, send, setup code', async ({ page }) => {
@@ -82,73 +140,94 @@ test('a–h: wallet, vault, fund, rules, review, sign, send, setup code', async 
   await page.goto('/')
 
   // --- a. connect ------------------------------------------------------------------
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
-  await expect(page.locator('.chip.on').first()).toContainText('wallet')
-
-  await page.getByText('Developer: sign with a key in this page instead').click()
-  await page.getByPlaceholder('0x… 32-byte dev key').fill(DEV_KEY)
-  await page.getByRole('button', { name: 'Use software Dabao (DEV)' }).click()
-  await expect(page.locator('.chip.dev')).toContainText('DEV key')
-
-  // Sepolia only: one chain is the one-leaf case, which must be the same code path.
-  for (const name of ['Base Sepolia', 'Arbitrum Sepolia']) {
-    const box = page.locator('label', { hasText: name }).locator('input')
-    if (await box.isChecked()) await box.uncheck()
-  }
-  await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled()
-  await page.getByRole('button', { name: 'Next' }).click()
+  await connect(page)
+  await expect(primary(page)).toBeEnabled()
+  await primary(page).click()
 
   // --- b. the vault ----------------------------------------------------------------
   await expect(step(page, 'Vault')).toHaveAttribute('aria-current', 'step')
-  await page.getByLabel('Server hot key', { exact: true }).fill(HOT_KEY)
-  await page.getByRole('button', { name: /^Deploy on / }).click()
-  await expect(page.locator('p.ok', { hasText: /vault 0x|deployed 0x/ }).first()).toBeVisible({
-    timeout: 30_000,
-  })
-  await page.getByRole('button', { name: 'Next' }).click()
+  await page.getByLabel('Server key', { exact: true }).fill(HOT_KEY)
+  await expect(primary(page)).toHaveText(/Create the vault/)
+  await primary(page).click()
 
   // --- c. fund ---------------------------------------------------------------------
-  await expect(step(page, 'Fund')).toHaveAttribute('aria-current', 'step')
+  await expect(step(page, 'Fund')).toHaveAttribute('aria-current', 'step', { timeout: 30_000 })
   await page.getByLabel('Amount per chain', { exact: true }).fill('0.003')
-  await page.getByRole('button', { name: /^Send 0\.003$/ }).click()
-  await expect(page.locator('p.ok', { hasText: 'funded' }).first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(primary(page)).toHaveText('Send 0.003 to each')
+  await primary(page).click()
 
   // --- d. rules ----------------------------------------------------------------------
-  await expect(step(page, 'Rules')).toHaveAttribute('aria-current', 'step')
-  await page.getByLabel('Withdraw allowlist', { exact: true }).fill(PAYOUT)
-  await page.getByLabel(/^Daily cap/).fill('0.001')
-  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(step(page, 'Rules')).toHaveAttribute('aria-current', 'step', { timeout: 30_000 })
+  await page.getByLabel('Withdraw to', { exact: true }).fill(PAYOUT)
+  await page.getByLabel('Daily limit', { exact: true }).fill('0.001')
+  await expect(primary(page)).toBeEnabled()
+  await primary(page).click()
 
   // --- e. review -----------------------------------------------------------------------
   await expect(step(page, 'Review')).toHaveAttribute('aria-current', 'step')
-  const summary = page.locator('.summary')
-  await expect(summary).toContainText('exactly these calls, and no others')
-  await expect(summary).toContainText('0.001 ETH')
+  const summary = page.locator('.rules')
+  await expect(summary.locator('span')).toHaveCount(5)
+  await expect(summary).toContainText('0.001 ETH a day')
   await expect(summary).toContainText('Changing any of this needs your Dabao')
-  await page.getByRole('button', { name: 'Next' }).click()
+  // The long form, and the hash the vault will compare against, are one click away.
+  await page.getByText('Every line, and the hash').click()
+  await expect(page.locator('pre.mono')).toContainText('exactly these calls, and no others')
+  await primary(page).click()
 
   // --- f. sign -------------------------------------------------------------------------
   await expect(step(page, 'Sign')).toHaveAttribute('aria-current', 'step')
   await expect(page.locator('.press')).toBeVisible()
   // The stock-firmware caveat is on screen before anybody signs anything.
   await expect(page.getByText(/Stock Dabao firmware signs immediately/)).toBeVisible()
-  await page.getByRole('button', { name: 'Sign the rules' }).click()
-  await expect(page.locator('p.ok', { hasText: 'signed one root' }).first()).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText('Signed by a key in this page, not by the device.')).toBeVisible()
-  await page.getByRole('button', { name: 'Next' }).click()
+  await primary(page).click()
 
   // --- g. send --------------------------------------------------------------------------
-  await expect(step(page, 'Send')).toHaveAttribute('aria-current', 'step')
-  await page.getByRole('button', { name: /^Send to / }).click()
-  await expect(page.locator('p.ok', { hasText: 'Vault updated' }).first()).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(step(page, 'Send')).toHaveAttribute('aria-current', 'step', { timeout: 30_000 })
+  await expect(primary(page)).toHaveText(/^Send to /)
+  await primary(page).click()
 
   // --- h. the setup code -------------------------------------------------------------------
-  await expect(step(page, 'Server')).toHaveAttribute('aria-current', 'step')
-  const code = page.locator('.step-body .mono').first()
-  await expect(code).not.toBeEmpty()
+  await expect(step(page, 'Server')).toHaveAttribute('aria-current', 'step', { timeout: 30_000 })
+  await expect(page.locator('.code')).not.toBeEmpty()
   await expect(page.getByText('./cellier connect')).toBeVisible()
+  await expect(page.locator('.lines')).toContainText('Vault updated')
+})
+
+test('one shared daily limit can be split per chain', async ({ page }) => {
+  const state = readState()
+  // All three chains pointed at the one anvil, so the multi-chain form can be driven to
+  // the rules step. Only the rules are under test here; sending to three real chains is
+  // what scripts/e2e.sh does, against two separate nodes.
+  await seedAllChains(page, RPC, state.factory)
+  await injectWallet(page, RPC, OWNER)
+  await page.goto('/')
+  await connect(page, { soloChain: false })
+  await primary(page).click()
+
+  await page.getByLabel('Server key', { exact: true }).fill(HOT_KEY)
+  await primary(page).click()
+  await expect(step(page, 'Fund')).toHaveAttribute('aria-current', 'step', { timeout: 40_000 })
+  await primary(page).click()
+
+  await expect(step(page, 'Rules')).toHaveAttribute('aria-current', 'step', { timeout: 40_000 })
+  await page.getByLabel('Withdraw to', { exact: true }).fill(PAYOUT)
+
+  // One field by default, and it covers every chain.
+  const same = page.getByLabel('Same on every chain', { exact: true })
+  await expect(same).toBeChecked()
+  await expect(page.getByLabel('Daily limit', { exact: true })).toBeVisible()
+  await page.getByLabel('Daily limit', { exact: true }).fill('0.002')
+
+  // Unticking splits it into one field per chain, seeded with what was shared.
+  await same.uncheck()
+  await expect(page.getByLabel(/^Daily limit — /)).toHaveCount(3)
+  await expect(page.getByLabel('Daily limit — Sepolia', { exact: true })).toHaveValue('0.002')
+
+  await page.getByLabel('Daily limit — Sepolia', { exact: true }).fill('0.005')
+  await primary(page).click()
+  await expect(step(page, 'Review')).toHaveAttribute('aria-current', 'step')
+  await expect(page.locator('.rules').first()).toContainText('0.005 ETH a day')
+  await expect(page.locator('.rules').nth(1)).toContainText('0.002 ETH a day')
 })
 
 test('an existing vault can be opened, read and frozen', async ({ page }) => {
@@ -158,27 +237,26 @@ test('an existing vault can be opened, read and frozen', async ({ page }) => {
   await page.goto('/')
 
   // Deploy one through the wizard first, so there is something to open.
-  await page.getByRole('button', { name: 'Connect wallet' }).click()
-  await page.getByText('Developer: sign with a key in this page instead').click()
-  await page.getByPlaceholder('0x… 32-byte dev key').fill(DEV_KEY)
-  await page.getByRole('button', { name: 'Use software Dabao (DEV)' }).click()
-  await page.getByRole('button', { name: 'Next' }).click()
-  await page.getByLabel('Server hot key', { exact: true }).fill(HOT_KEY)
-  await page.getByRole('button', { name: /^Deploy on / }).click()
+  await connect(page)
+  await primary(page).click()
+  await page.getByLabel('Server key', { exact: true }).fill(HOT_KEY)
+  await primary(page).click()
+
   // "deployed" the first time this suite runs, "already at" on a rerun against the same
   // anvil: either way the address is what the next step needs.
-  const deployed = page.locator('p.ok', { hasText: /vault 0x|deployed 0x|already at 0x/ }).first()
-  await expect(deployed).toBeVisible({ timeout: 30_000 })
-  const vault = (await deployed.innerText()).match(/0x[0-9a-fA-F]{40}/)![0]
+  await expect(step(page, 'Fund')).toHaveAttribute('aria-current', 'step', { timeout: 30_000 })
+  const vault = (await page.locator('.lines .mono').first().innerText()).match(
+    /0x[0-9a-fA-F]{40}/,
+  )![0]
 
   await page.getByRole('tab', { name: 'Open a vault' }).click()
   await page.getByLabel('Vault address', { exact: true }).fill(vault)
   await page.getByRole('button', { name: 'Load' }).click()
   await expect(page.locator('table')).toContainText(HOT_KEY)
-  await expect(page.locator('table')).toContainText('no')
+  await expect(page.getByRole('heading', { name: 'Running' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Freeze now' }).click()
-  await expect(page.locator('p.ok', { hasText: 'frozen' }).first()).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.msg.ok')).toContainText('frozen', { timeout: 30_000 })
 })
 
 test('an imported recipe is marked community whatever it claims', async ({ page }) => {

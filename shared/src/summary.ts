@@ -85,3 +85,55 @@ export function describe(policy: Policy, labels: Labels = {}): string[] {
 
   return out
 }
+
+/**
+ * The same policy in three to six lines, for the card shown before signing.
+ *
+ * `describe` is the long form and stays the reference; this is what someone actually
+ * reads. Both are generated from the `Policy`, never from the form that produced it, so
+ * neither can drift away from what the Dabao signs. Anything this leaves out is still in
+ * `describe` one click away.
+ */
+export function headline(policy: Policy, labels: Labels = {}): string[] {
+  const native = labels.nativeSymbol ?? 'the chain’s own coin'
+  const name = (a: string) => labels.names?.[lower(a)] ?? `${a.slice(0, 6)}…${a.slice(-4)}`
+  const nativeCap = policy.caps.find((c) => lower(c.token) === lower(ZERO_ADDRESS))
+  const out: string[] = []
+
+  const sends = policy.calls.filter((c) => c.selector === NATIVE_TRANSFER)
+  const others = policy.calls.filter((c) => c.selector !== NATIVE_TRANSFER)
+  if (policy.calls.length === 0) {
+    out.push('The server can do nothing at all.')
+  } else {
+    if (sends.length > 0) {
+      out.push(
+        sends.length === 1
+          ? `The server may send ${native} to ${name(sends[0]!.target)}, and nothing else.`
+          : `The server may send ${native} to ${sends.length} named addresses, and nothing else.`,
+      )
+    }
+    for (const c of others) {
+      out.push(`It may call ${labels.calls?.[c.selector] ?? c.selector} on ${name(c.target)}.`)
+    }
+  }
+
+  if (policy.maxNativePerCall > 0n) {
+    out.push(`At most ${formatUnits(policy.maxNativePerCall, 18)} ${native} in one go.`)
+  }
+  if (nativeCap) {
+    out.push(
+      `At most ${formatUnits(nativeCap.perDay, 18)} ${native} a day, counted from UTC midnight.`,
+    )
+  } else if (policy.caps.length === 0) {
+    out.push(`No daily budget, so no ${native} can move at all.`)
+  }
+
+  out.push(
+    policy.recipients.length === 0
+      ? 'No address is allowlisted, so you could not withdraw either.'
+      : 'You can only withdraw to those same addresses.',
+  )
+  out.push('Changing any of this needs your Dabao. Freezing it needs only you.')
+
+  return out
+}

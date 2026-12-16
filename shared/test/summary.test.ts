@@ -1,11 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { describe } from '../src/summary.js'
-import { selectorFor } from '../src/policy.js'
+import { describe, headline } from '../src/summary.js'
+import { NATIVE_TRANSFER, selectorFor } from '../src/policy.js'
+import { ZERO_ADDRESS } from '../src/types.js'
 import type { Policy } from '../src/types.js'
 
 const HOT = '0x1111111111111111111111111111111111111111' as const
 const USDC = '0x5555555555555555555555555555555555555555' as const
+const PAYOUT = '0x9999999999999999999999999999999999999999' as const
 
 const policy: Policy = {
   version: 1n,
@@ -70,4 +72,39 @@ test('the swarm hook is only mentioned when it is on', () => {
   assert.ok(!describe(policy, labels).join('\n').includes('postage'))
   const withStamp: Policy = { ...policy, postageStamp: '0x3333333333333333333333333333333333333333' }
   assert.match(describe(withStamp, labels).join('\n'), /only for batches this vault or the server owns/)
+})
+
+test('the short summary is three to six lines, and says the numbers', () => {
+  const simple: Policy = {
+    version: 1n,
+    maxNativePerCall: 2n * 10n ** 15n,
+    postageStamp: ZERO_ADDRESS,
+    postageToken: ZERO_ADDRESS,
+    calls: [{ target: PAYOUT, selector: NATIVE_TRANSFER }],
+    recipients: [PAYOUT],
+    caps: [{ token: ZERO_ADDRESS, perDay: 10n ** 15n }],
+    limits: [],
+  }
+  const out = headline(simple, { names: { [PAYOUT.toLowerCase()]: 'your payout address' }, nativeSymbol: 'ETH' })
+  assert.ok(out.length >= 3 && out.length <= 6, `got ${out.length} lines`)
+  assert.ok(out.some((l) => l.includes('your payout address')))
+  assert.ok(out.some((l) => l.includes('0.002 ETH in one go')))
+  assert.ok(out.some((l) => l.includes('0.001 ETH a day')))
+  assert.ok(out.some((l) => l.includes('Dabao')))
+})
+
+test('the short summary refuses to look harmless when nothing is allowed', () => {
+  const empty: Policy = {
+    version: 1n,
+    maxNativePerCall: 0n,
+    postageStamp: ZERO_ADDRESS,
+    postageToken: ZERO_ADDRESS,
+    calls: [],
+    recipients: [],
+    caps: [],
+    limits: [],
+  }
+  const out = headline(empty, { nativeSymbol: 'ETH' })
+  assert.ok(out.some((l) => l.includes('nothing at all')))
+  assert.ok(out.some((l) => l.includes('No address is allowlisted')))
 })

@@ -43,7 +43,7 @@ export function input(attrs: Record<string, string> = {}): HTMLInputElement {
 export function button(
   label: string,
   onClick: () => void | Promise<void>,
-  cls = 'action',
+  cls = 'btn',
 ): HTMLButtonElement {
   const b = el('button', { class: cls, type: 'button' }, [label])
   b.addEventListener('click', () => {
@@ -59,16 +59,28 @@ export function button(
 
 /** A line of monospace with a copy button, for hashes, addresses and setup codes. */
 export function copyable(value: string): HTMLElement {
-  const box = el('div', { class: 'mono' }, [value])
-  const copy = button(
-    'copy',
-    async () => {
-      await navigator.clipboard.writeText(value)
-      copy.textContent = 'copied'
-    },
-    'action secondary',
-  )
-  return el('div', {}, [box, copy])
+  const box = el('div', { class: 'code' }, [value])
+  // Built by hand rather than with `button`, which restores its own label when the click
+  // handler settles and would wipe the "Copied" confirmation a moment after showing it.
+  const copy = el('button', { class: 'btn small', type: 'button' }, ['Copy'])
+  copy.addEventListener('click', () => {
+    void navigator.clipboard
+      .writeText(value)
+      .then(() => (copy.textContent = 'Copied'))
+      // Clipboard access can be refused; selecting the text by hand still works.
+      .catch(() => (copy.textContent = 'Select it and copy'))
+  })
+  return el('div', {}, [box, el('div', { class: 'row' }, [copy])])
+}
+
+/** A checkbox with its label on the same line, for yes/no choices inside a card. */
+export function checkbox(label: string, checked: boolean, onChange: (on: boolean) => void): HTMLElement {
+  const box = input({ type: 'checkbox' })
+  box.checked = checked
+  box.addEventListener('change', () => onChange(box.checked))
+  const wrap = el('label', { class: 'inline' }, [box, label])
+  wrap.htmlFor = box.id = `c${++fieldSeq}`
+  return wrap
 }
 
 export function status(message: string, kind: 'ok' | 'err' | 'note' = 'note'): HTMLElement {

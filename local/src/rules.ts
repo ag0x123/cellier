@@ -18,12 +18,14 @@ export type Rules = {
   capPerDay: Record<number, string>
   /** Per chain, the most the server may move in one call. */
   maxPerCall: Record<number, string>
+  /** One daily limit for every chain, rather than one field per chain. */
+  same: boolean
 }
 
 export class RulesError extends Error {}
 
 export function emptyRules(): Rules {
-  return { allowlist: [], hotKey: '', capPerDay: {}, maxPerCall: {} }
+  return { allowlist: [], hotKey: '', capPerDay: {}, maxPerCall: {}, same: true }
 }
 
 function addresses(list: string[], what: string): `0x${string}`[] {
