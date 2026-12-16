@@ -121,9 +121,9 @@ the result into the struct the vault takes.
   own refusal to sign for a key that is not its own is the only check it can make by
   itself.
 - **Stock firmware signs without a press.** The burner's README says it plainly: anyone
-  who can reach the USB port can sign anything. `firmware/press-gate.patch` fixes that; it
-  applies cleanly and the host build compiles, but **the device image has not been built
-  or flashed here**, because the Xous toolchain is not installed on this machine.
+  who can reach the USB port can sign anything. `firmware/press-gate.patch` fixes that, and
+  the device images are **built** and waiting in `firmware/out/` — but **nothing has been
+  flashed**, so no board has yet run the gate.
 - **No hardware signature has been made.** The board on this machine is in its updater
   (vendor `0x1d50`, product `0x6196`, no HID interface at all), so every test ran against
   the software Dabao. `scripts/dabao-check.sh` is the check for a real one: it deploys a
@@ -172,9 +172,9 @@ UI, both flows; the Dabao transport, pinned byte for byte to the reference clien
 software Dabao; the end-to-end run on two chains; the browser smoke test; the deploy
 script.
 
-**Partial** — the firmware press gate: written, applies cleanly, host build compiles, no
-device image built and nothing flashed. WebHID: implemented and unit-tested on fixed
-vectors, never exercised against a board.
+**Partial** — the firmware press gate: written, applied, and built for the device
+(`firmware/out/{loader,xous,apps}.uf2`), but nothing flashed, so it has never run. WebHID:
+implemented and unit-tested on fixed vectors, never exercised against a board.
 
 **Not done** — any deployment; any transaction with real funds; any signature from real
 hardware; an audit.

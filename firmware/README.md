@@ -6,14 +6,14 @@ burner wallet and the wrong one for the key that governs a vault, so this direct
 one patch: hold every sign request until somebody presses the PROG button on the board,
 and refuse after ten seconds.
 
-`press-gate.patch` applies to [`dabao-app-eth-burner`](../../dabao/ethereum-app) on branch
-`devcon8-workshop` at `9a9795e`. It adds `src/press.rs`, one call in `Burner::sign`, and a
-`require-press` cargo feature. Nothing in `../dabao` is modified by this repository.
+`press-gate.patch` applies to [`ethereum-app`](../../dabao/ethereum-app) on branch
+`devcon8-workshop` at `9a9795e`. It adds `dabao-app-eth-burner/src/press.rs`, one call in
+`Burner::sign`, and a `require-press` cargo feature.
 
 ## What it does
 
 ```sh
-cd ../dabao/ethereum-app/dabao-app-eth-burner
+cd ../dabao/ethereum-app          # the repo root, not the crate
 git apply /path/to/cellier/firmware/press-gate.patch
 ```
 
@@ -57,20 +57,14 @@ refuses an app that mapping, this needs to move behind a service call instead.
 
 ## Build
 
-The toolchain this needs is not installed on the machine this was written on, so **the
-device image has not been built and `out/` is empty.** Two things were checked:
-
-- the patch applies cleanly to a pristine copy of the crate (`patch -p1 --dry-run`), and
-- with the patch applied, the **host** build compiles and is warning-free apart from one
-  pre-existing unused dependency.
-
-The device build needs xous-core's own toolchain:
+**Built.** The images in [`out/`](out) were produced from this patch on 2026-12-16, with
+Rust 1.100.1 and the Xous toolchain already present on this machine (the
+`riscv32imac-unknown-xous-elf` target resolves even though `rustup target list` does not
+show it, which is worth knowing before concluding it is missing). The `SVD_PATH` copy fix
+was **not** needed.
 
 ```sh
-cd ../dabao/xous-core
-cargo xtask install-toolkit          # installs the riscv32imac-unknown-xous-elf target
-
-cd ../ethereum-app/dabao-app-eth-burner
+cd ../dabao/ethereum-app/dabao-app-eth-burner
 cargo build --release --target riscv32imac-unknown-xous-elf \
     --features board-dabao,bao1x,require-press
 
@@ -80,8 +74,22 @@ cargo xtask dabao \
     --feature usb-bao1x/generic-hid
 ```
 
-The app path comes before the flags; xtask is particular about that. On Rust 1.100 the
-`SVD_PATH` copy fix in `../dabao`'s notes is needed, or the build fails resolving the SVDs.
+The app path comes before the flags; xtask is particular about that.
+
+`./build.sh device` builds the same crate **without** `require-press`, which is the stock
+burner with no gate on it. The feature has to be named explicitly, which is why the command
+above is spelled out rather than deferring to that script.
+
+Two things the patch had to work out, neither of them obvious from the error messages:
+
+- `bao1x-hal` needs its own `board-dabao` flag to get `utralib/bao1x`, or two dozen
+  unresolved `utra::` imports come out of a crate nobody asked to change.
+- Its CSR wrappers are built on `AtomicCsr`, which only exists when **utralib** is compiled
+  with `std`. Without `utralib/std` the build fails on a type that is simply `#[cfg]`'d
+  out.
+
+Both are expressed in the `require-press` feature rather than in the dependency line, since
+`dep/feature` syntax is only legal in a `[features]` table.
 
 `--feature usb-bao1x/generic-hid` is not optional: without it the board comes up as the
 updater, exposing a mass-storage vdisk and **no HID interface at all**, which is how the
@@ -90,15 +98,33 @@ mounted, nothing to talk to. The signing image is product `0x6197`.
 
 ## Flash
 
-Not done here, by instruction. The UF2 goes on the `BAOCHIP` drive:
+Not done here, by instruction. Three images are in `out/`:
 
-1. `cargo xtask dabao …` writes a UF2 under `xous-core/target/`.
-2. Hold PROG while plugging the board in; `BAOCHIP` mounts.
-3. Copy the UF2 onto it. The board reboots into the new image.
-4. Check it came up as a signer: `tools/eth_client.py --hid get-version`.
+| File | What | sha256 |
+|---|---|---|
+| `loader.uf2` | bootloader | `c6a90787…81bd` |
+| `xous.uf2` | kernel and services, built with `usb-bao1x/generic-hid` | `60661561…f95de` |
+| `apps.uf2` | the burner itself, with the press gate | `8278287e…3fa59` |
+
+xous-core's own instruction is to **copy all three the first time**, so loader, kernel and
+apps are at one revision; after that, `apps.uf2` alone is enough as long as the other two
+have not changed. Here the kernel is new as well, because `generic-hid` is a kernel-side
+feature, so this is a three-file update.
+
+1. Hold PROG while plugging the board in; `BAOCHIP` mounts.
+2. Drag `loader.uf2`, `xous.uf2` and `apps.uf2` onto it.
+3. **Eject the drive properly**, or `sync`, before letting it boot. The Baochip README is
+   explicit about this, and a half-written image is the one failure here that is tedious to
+   recover from.
+4. Check it came up as a signer rather than the updater:
+   `tools/eth_client.py --hid get-version`. The signing image is product `0x6197`; if it is
+   still `0x6196` with a mass-storage volume, it is in the updater.
 5. Then, from this repo: `./scripts/dabao-check.sh` — it deploys a vault whose Dabao is
    whatever address the board reports, has the board sign that vault's `SetPolicy` digest,
    and sends it. If `setPolicy` goes through, the chain's own ecrecover matched the device.
+
+**This image will not sign without a press.** If a request seems to hang for ten seconds
+and then comes back `user-rejected`, that is the gate working, not a fault.
 
 Never run `lockdown`, `paranoid enable`, `require-pq` or `self_destruct` on this board, and
 do not touch the developer-mode settings: several of those are one-way.

@@ -11,7 +11,7 @@ actually built, and for the estimates against the outcome, see [README.md](READM
 |---|---|
 | node / npm | v22.15.1 / 10.9.2 |
 | foundry | forge + anvil 1.2.3-stable |
-| rust | 1.100.1 stable; **no Xous target installed** (`cargo xtask install-toolkit` not run) |
+| rust | 1.100.1 stable. `rustup target list` shows no Xous target — but it turned out to be installed anyway, and the device build worked without `install-toolkit`. The listing is not the thing to go by here. |
 | `gh` CLI | not installed — the GitHub id came from the public API instead |
 | git | repo initialised here, remote `origin` set, **nothing pushed** |
 | python | 3.x; no `hidapi`, no `cbor2` anywhere. A venv at `.venv/` (git-ignored) now has `hidapi` |
