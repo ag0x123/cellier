@@ -21,7 +21,7 @@ export default async function globalSetup(): Promise<void> {
   execFileSync('forge', ['build'], { cwd: fileURLToPath(new URL('contracts', ROOT)), stdio: 'ignore' })
   const pid = await startAnvil()
 
-  const chain = chainFor(10200, RPC)
+  const chain = chainFor(11155111, RPC)
   const reader = createPublicClient({ chain, transport: http(RPC) })
   const wallet = createWalletClient({ account: owner, chain, transport: http(RPC) })
 

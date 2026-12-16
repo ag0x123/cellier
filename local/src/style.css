@@ -39,6 +39,20 @@ body {
 .tagline { grid-area: tagline; margin: 0; color: var(--muted); font-size: 13px; }
 .chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
+.pill {
+  display: inline-block;
+  vertical-align: 2px;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--orange-dim);
+  color: var(--orange);
+  border: 1px solid var(--orange);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .1em;
+}
+
 .chip {
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -176,3 +190,77 @@ th { color: var(--muted); font-weight: 700; }
   main > * { animation: in .25s ease both; }
   @keyframes in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 }
+
+/* --- the step wizard ------------------------------------------------------------- */
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+.steps li .n {
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  background: var(--card);
+}
+.steps li[aria-current="step"] {
+  color: var(--teal);
+  border-color: var(--teal);
+  background: var(--teal-dim);
+  font-weight: 700;
+}
+.steps li[aria-current="step"] .n { border-color: var(--teal); color: var(--teal); }
+.steps li[data-done="yes"] { color: var(--ink); }
+.steps li[data-done="yes"] .n {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: #fff;
+}
+
+.step-body { min-height: 120px; }
+.step-nav { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+
+.press {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--teal);
+  background: var(--teal-dim);
+  border-radius: 10px;
+  font-weight: 700;
+  color: var(--teal);
+}
+.press .dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--teal);
+  flex: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .press .dot { animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+}
+
+.txlist { list-style: none; padding: 0; margin: 10px 0; }
+.txlist li { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.txlist a { color: var(--teal); }

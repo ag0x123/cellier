@@ -134,6 +134,7 @@ test('a typed-data request carries the json, the type and the path', () => {
   const json = JSON.parse(new TextDecoder().decode(message.get(2) as Uint8Array)) as {
     primaryType: string
     message: Record<string, string>
+    domain: Record<string, string>
   }
   assert.equal(json.primaryType, 'SetPolicyRoot')
   assert.equal(json.message.deadline, '1800000000')

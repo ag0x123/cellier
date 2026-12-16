@@ -15,7 +15,7 @@ export const clearState = () => {
 }
 
 export async function startAnvil(): Promise<number> {
-  const proc = spawn('anvil', ['--port', String(PORT), '--chain-id', '10200', '--silent'], {
+  const proc = spawn('anvil', ['--port', String(PORT), '--chain-id', '11155111', '--silent'], {
     stdio: 'ignore',
     detached: true,
   })
