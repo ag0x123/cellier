@@ -5,7 +5,7 @@
   "workspaces": ["shared", "server", "local"],
   "scripts": {
     "build": "npm run build -w @cellier/shared && npm run build -w @cellier/server",
-    "test": "npm run test -w @cellier/shared && npm run test -w @cellier/server",
+    "test": "npm run test -w @cellier/shared && npm run test -w @cellier/server && npm run test -w @cellier/local",
     "test:contracts": "cd contracts && forge test",
     "test:ui": "npm run test:e2e -w @cellier/local",
     "e2e": "./scripts/e2e.sh",
