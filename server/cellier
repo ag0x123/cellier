@@ -8,12 +8,20 @@ const built = new URL('./dist/index.js', import.meta.url)
 if (existsSync(fileURLToPath(built))) {
   await import(built.href)
 } else {
-  const { register } = await import('node:module')
+  // tsx's own API, not `register('tsx/esm', …)` from node:module: that specifier is the
+  // old --loader entry point and throws "tsx must be loaded with --import instead of
+  // --loader" on every Node that still supports this script, which made the fallback
+  // print the install hint even when tsx was sitting right there.
+  let tsx
   try {
-    register('tsx/esm', import.meta.url)
+    tsx = await import('tsx/esm/api')
   } catch {
-    console.error('cellier: run `npm install` and `npm run build` first')
+    console.error(
+      'cellier: no build and no tsx. Run `npm install` at the repo root, which builds it,',
+    )
+    console.error('         or `npm run build -w @cellier/server` on its own.')
     process.exit(1)
   }
+  tsx.register()
   await import(new URL('./src/index.ts', import.meta.url).href)
 }
