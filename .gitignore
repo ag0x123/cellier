@@ -1,0 +1,31 @@
+# the build prompt stays out of the repo
+prompt.md
+
+# secrets
+.env
+.env.*
+*.key
+*.pem
+keystore/
+
+# node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+
+# rust / xous firmware builds
+firmware/target/
+target/
+
+# local state
+.cellier/
+.DS_Store
+test-results/
+playwright-report/
