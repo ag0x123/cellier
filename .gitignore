@@ -18,7 +18,6 @@ dist/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
-contracts/lib/
 
 # rust / xous firmware builds
 firmware/target/
