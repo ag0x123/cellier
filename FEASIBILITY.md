@@ -51,9 +51,10 @@ a script plus instructions, run by the owner after flashing.
    a confirmation that does not exist.
 3. **"Same address on every chain" needs identical CREATE2 inputs.** CREATE2 gives the
    same address only when the factory address, the salt and the *init code hash* all
-   match, so the factory must itself be deployed at the same address on both chains
-   (same deployer EOA, same nonce, or a deterministic deployer), and the vault's
-   constructor arguments must be byte-identical across chains. Anything chain-specific
+   match. The deploy script creates the factory with a salt, so forge routes it through
+   the canonical CREATE2 deployer (`0x4e59b4...4956C`) and the deployer's nonce stops
+   mattering — at the cost of requiring that contract to exist on the chain. The vault's
+   constructor arguments must still be byte-identical across chains. Anything chain-specific
    (an RPC, a token address) therefore belongs in the policy, which is set after
    deployment, not in the constructor. If the owner's nonce differs between chains, the
    addresses will differ and no contract change can rescue it.
