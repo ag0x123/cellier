@@ -9,7 +9,7 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
-    "types": ["w3c-web-hid", "node"]
+    "types": ["vite/client", "w3c-web-hid", "node"]
   },
   "include": ["src", "test"]
 }

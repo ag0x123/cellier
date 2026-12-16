@@ -32,3 +32,4 @@ playwright-report/
 # scratch space for smoke runs
 .tmp/
 .venv/
+local/dist/

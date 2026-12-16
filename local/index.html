@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cellier</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%23faf8f5'/><path d='M0 0H32V7.3H8.2V29.3H0ZM14.6 13.7H32V29.3H14.6Z' fill='%23168f83'/></svg>">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <header class="bar">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M0 0H32V7.3H8.2V29.3H0ZM14.6 13.7H32V29.3H14.6Z"/>
+    </svg>
+    <h1>Cellier</h1>
+    <p class="tagline">A server key that can only spend inside the rules.</p>
+    <div class="chips" id="chips"></div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+  <main id="view" aria-live="polite"></main>
+
+  <footer class="foot">
+    <p>Testnets only. Unaudited. The device has no screen, so read the summary before every signature.</p>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
