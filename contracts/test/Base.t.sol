@@ -29,9 +29,10 @@ abstract contract Base is Test {
     MockERC20 internal token;
     MockPostageStamp internal postage;
 
-    bytes32 internal constant SET_POLICY_TYPEHASH = keccak256(
-        "SetPolicy(uint256 chainId,address vault,bytes32 policyHash,uint256 nonce,uint256 deadline)"
-    );
+    bytes32 internal constant ROOT_DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version)");
+    bytes32 internal constant SET_POLICY_ROOT_TYPEHASH =
+        keccak256("SetPolicyRoot(bytes32 root,uint256 deadline)");
     bytes32 internal constant SET_HOT_KEY_TYPEHASH = keccak256(
         "SetHotKey(uint256 chainId,address vault,address hotKey,uint256 nonce,uint256 deadline)"
     );
@@ -84,10 +85,31 @@ abstract contract Base is Test {
     }
 
     function setPolicy(Policy memory p) internal {
-        uint256 n = vault.nonce();
-        bytes memory sig = signSetPolicy(policyHash(p), n, block.timestamp + 1 hours);
+        setPolicyOn(vault, p);
+    }
+
+    function setPolicyOn(CellierVault v, Policy memory p) internal {
+        uint256 n = v.nonce();
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 root = leafFor(v, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
         vm.prank(owner);
-        vault.setPolicy(p, n, block.timestamp + 1 hours, sig);
+        v.setPolicy(p, n, deadline, root, noProof(), sig);
+    }
+
+    /// @dev A one-chain policy is a one-leaf tree: the root is the leaf and there is
+    ///      nothing to prove.
+    function noProof() internal pure returns (bytes32[] memory) {
+        return new bytes32[](0);
+    }
+
+    function leafFor(CellierVault v, bytes32 h, uint256 n) internal view returns (bytes32) {
+        return keccak256(abi.encode(block.chainid, address(v), h, n));
+    }
+
+    /// @dev Sorted-pair parent, matching the vault's own `_rootOf`.
+    function parent(bytes32 a, bytes32 b) internal pure returns (bytes32) {
+        return a < b ? keccak256(abi.encodePacked(a, b)) : keccak256(abi.encodePacked(b, a));
     }
 
     // --- signing -------------------------------------------------------------------
@@ -108,6 +130,14 @@ abstract contract Base is Test {
         );
     }
 
+    /// @dev The chain-agnostic domain the policy root is signed under: name and version
+    ///      only, so one signature is good on every chain.
+    function rootDomainSeparator() internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(ROOT_DOMAIN_TYPEHASH, keccak256("Cellier"), keccak256("1"))
+        );
+    }
+
     function digest(bytes32 structHash) internal view returns (bytes32) {
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
     }
@@ -117,17 +147,15 @@ abstract contract Base is Test {
         return abi.encodePacked(r, s, v);
     }
 
-    function signSetPolicy(bytes32 h, uint256 n, uint256 deadline)
+    function signPolicyRoot(uint256 pk, bytes32 root, uint256 deadline)
         internal
-        view
+        pure
         returns (bytes memory)
     {
-        return sign(
-            DABAO_PK,
-            keccak256(
-                abi.encode(SET_POLICY_TYPEHASH, block.chainid, address(vault), h, n, deadline)
-            )
-        );
+        bytes32 structHash = keccak256(abi.encode(SET_POLICY_ROOT_TYPEHASH, root, deadline));
+        (uint8 v, bytes32 r, bytes32 s) =
+            vm.sign(pk, keccak256(abi.encodePacked("\x19\x01", rootDomainSeparator(), structHash)));
+        return abi.encodePacked(r, s, v);
     }
 
     function signSetHotKey(address newHotKey, uint256 n, uint256 deadline)

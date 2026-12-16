@@ -81,12 +81,16 @@ contract CellierVault {
     bytes32 private constant _NAME_HASH = keccak256("Cellier");
     bytes32 private constant _VERSION_HASH = keccak256("1");
 
-    /// @dev chainId and vault are in the domain already. They are repeated in every
-    ///      message because the Dabao has no screen: the bytes the owner is asked to
-    ///      sign should say, on their own, which chain and which vault they are for.
-    bytes32 private constant _SET_POLICY_TYPEHASH = keccak256(
-        "SetPolicy(uint256 chainId,address vault,bytes32 policyHash,uint256 nonce,uint256 deadline)"
-    );
+    /// @dev One press has to authorise every chain at once, so the policy message cannot
+    ///      live in a domain that names a chain or a contract: a signature made under
+    ///      this chain's domain would be meaningless on the next one. The root message
+    ///      therefore uses a deliberately chain-agnostic domain — name and version only,
+    ///      which EIP-712 allows — and the chain, the vault and the nonce move into the
+    ///      leaf instead, where each vault checks its own.
+    bytes32 private constant _ROOT_DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version)");
+    bytes32 private constant _SET_POLICY_ROOT_TYPEHASH =
+        keccak256("SetPolicyRoot(bytes32 root,uint256 deadline)");
     bytes32 private constant _SET_HOT_KEY_TYPEHASH = keccak256(
         "SetHotKey(uint256 chainId,address vault,address hotKey,uint256 nonce,uint256 deadline)"
     );
@@ -142,6 +146,7 @@ contract CellierVault {
     error ReentrantCall();
     error MalformedCalldata();
     error BatchNotOurs(bytes32 batchId);
+    error NotInRoot(bytes32 leaf);
     error NoPendingDabao();
     error TimelockPending(uint256 executableAt);
     error CallReverted(bytes returndata);
@@ -235,23 +240,47 @@ contract CellierVault {
 
     // --- policy -------------------------------------------------------------------------
 
-    /// @notice Put a new rule set in force. The Dabao signs it; the owner sends it.
-    function setPolicy(Policy calldata p, uint256 nonce_, uint256 deadline, bytes calldata sig)
-        external
-        onlyOwner
-    {
+    /// @notice Put a new rule set in force, from a signature that covers several chains.
+    ///
+    /// @dev The Dabao signs one root. Each chain's `(chainId, vault, policyHash, nonce)`
+    ///      is a leaf under it, and each vault accepts only its own leaf — so the same
+    ///      signature deploys three policies and still cannot move one chain's rules onto
+    ///      another, because a leaf naming a different chain or vault is not this leaf.
+    ///
+    ///      A single-chain policy is the degenerate case: a one-leaf tree, `root == leaf`
+    ///      and an empty proof. There is only one code path.
+    ///
+    /// @param root The signed root. `proof` must carry this leaf up to it.
+    function setPolicy(
+        Policy calldata p,
+        uint256 nonce_,
+        uint256 deadline,
+        bytes32 root,
+        bytes32[] calldata proof,
+        bytes calldata sig
+    ) external onlyOwner {
         bytes32 h = policyHash(_copy(p));
         _useNonce(nonce_, deadline);
+
+        bytes32 leaf = policyLeaf(block.chainid, address(this), h, nonce_);
+        if (_rootOf(leaf, proof) != root) revert NotInRoot(leaf);
+
         _requireDabao(
-            keccak256(
-                abi.encode(_SET_POLICY_TYPEHASH, block.chainid, address(this), h, nonce_, deadline)
-            ),
+            keccak256(abi.encode(_SET_POLICY_ROOT_TYPEHASH, root, deadline)),
             sig,
-            dabao
+            dabao,
+            _rootDomainSeparator()
         );
 
-        uint256 e = ++epoch;
         currentPolicyHash = h;
+        _install(++epoch, p);
+        emit PolicySet(epoch, h, p.version);
+    }
+
+    /// @dev Split out of `setPolicy` because the root, the proof and the signature
+    ///      together put that function over the stack limit. Nothing here decides
+    ///      anything; by this point the policy is already authorised.
+    function _install(uint256 e, Policy calldata p) private {
         maxNativePerCall[e] = p.maxNativePerCall;
         postageStamp[e] = p.postageStamp;
         postageToken[e] = p.postageToken;
@@ -270,8 +299,6 @@ contract CellierVault {
             addressCap[e][p.limits[i].token][p.limits[i].who] = p.limits[i].perDay;
             addressCapSet[e][p.limits[i].token][p.limits[i].who] = true;
         }
-
-        emit PolicySet(e, h, p.version);
     }
 
     // --- roles ----------------------------------------------------------------------------
@@ -294,7 +321,8 @@ contract CellierVault {
                 )
             ),
             sig,
-            dabao
+            dabao,
+            domainSeparator()
         );
         emit HotKeySet(hotKey, newHotKey);
         hotKey = newHotKey;
@@ -316,7 +344,8 @@ contract CellierVault {
                 abi.encode(_UNFREEZE_TYPEHASH, block.chainid, address(this), nonce_, deadline)
             ),
             sig,
-            dabao
+            dabao,
+            domainSeparator()
         );
         frozen = false;
         emit Unfrozen();
@@ -360,7 +389,8 @@ contract CellierVault {
                 )
             ),
             sig,
-            next
+            next,
+            domainSeparator()
         );
 
         emit DabaoReplaced(dabao, next);
@@ -420,17 +450,43 @@ contract CellierVault {
         );
     }
 
-    /// @notice The digest the Dabao is asked to sign for a policy. The UI shows this.
-    function setPolicyDigest(bytes32 h, uint256 nonce_, uint256 deadline)
-        external
-        view
+    /// @notice This vault's leaf for a given policy and nonce. The UI builds the tree out
+    ///         of one of these per chain.
+    function policyLeaf(uint256 chainId, address vault, bytes32 h, uint256 nonce_)
+        public
+        pure
         returns (bytes32)
     {
-        return _digest(
-            keccak256(
-                abi.encode(_SET_POLICY_TYPEHASH, block.chainid, address(this), h, nonce_, deadline)
+        return keccak256(abi.encode(chainId, vault, h, nonce_));
+    }
+
+    /// @notice The digest the Dabao is asked to sign: one root for every chain.
+    function setPolicyDigest(bytes32 root, uint256 deadline) external pure returns (bytes32) {
+        return keccak256(
+            abi.encodePacked(
+                "\x19\x01",
+                _rootDomainSeparator(),
+                keccak256(abi.encode(_SET_POLICY_ROOT_TYPEHASH, root, deadline))
             )
         );
+    }
+
+    /// @dev Name and version only: the same bytes on every chain, which is the point.
+    function _rootDomainSeparator() private pure returns (bytes32) {
+        return keccak256(abi.encode(_ROOT_DOMAIN_TYPEHASH, _NAME_HASH, _VERSION_HASH));
+    }
+
+    /// @dev Sorted-pair Merkle, so a proof carries no left/right flags and a leaf cannot
+    ///      be reinterpreted at another position in the tree.
+    function _rootOf(bytes32 leaf, bytes32[] calldata proof) private pure returns (bytes32) {
+        bytes32 node = leaf;
+        for (uint256 i; i < proof.length; ++i) {
+            bytes32 sibling = proof[i];
+            node = node < sibling
+                ? keccak256(abi.encodePacked(node, sibling))
+                : keccak256(abi.encodePacked(sibling, node));
+        }
+        return node;
     }
 
     // --- internals ---------------------------------------------------------------------
@@ -476,14 +532,16 @@ contract CellierVault {
         nonce = expected + 1;
     }
 
-    function _digest(bytes32 structHash) private view returns (bytes32) {
-        return keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
+    function _digest(bytes32 structHash, bytes32 domain) private pure returns (bytes32) {
+        return keccak256(abi.encodePacked("\x19\x01", domain, structHash));
     }
 
-    function _requireDabao(bytes32 structHash, bytes calldata sig, address expected)
-        private
-        view
-    {
+    function _requireDabao(
+        bytes32 structHash,
+        bytes calldata sig,
+        address expected,
+        bytes32 domain
+    ) private pure {
         if (sig.length != 65) revert BadSignature();
         bytes32 r = bytes32(sig[0:32]);
         bytes32 s = bytes32(sig[32:64]);
@@ -494,7 +552,7 @@ contract CellierVault {
         if (uint256(s) > 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0) {
             revert BadSignature();
         }
-        address rec = ecrecover(_digest(structHash), v, r, s);
+        address rec = ecrecover(_digest(structHash, domain), v, r, s);
         if (rec == address(0) || rec != expected) revert BadSignature();
     }
 

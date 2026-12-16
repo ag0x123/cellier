@@ -1,6 +1,24 @@
 import type { Chain } from 'viem'
 
-/** The two testnets V1 targets, plus the two anvils the end-to-end script runs. */
+/** The three testnets the demo runs on, plus Chiado for the Swarm recipes. */
+export const SEPOLIA = {
+  id: 11155111,
+  name: 'Sepolia',
+  nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: ['https://ethereum-sepolia-rpc.publicnode.com'] } },
+  blockExplorers: { default: { name: 'Etherscan', url: 'https://sepolia.etherscan.io' } },
+  testnet: true,
+} as const satisfies Chain
+
+export const ARBITRUM_SEPOLIA = {
+  id: 421614,
+  name: 'Arbitrum Sepolia',
+  nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: { default: { http: ['https://sepolia-rollup.arbitrum.io/rpc'] } },
+  blockExplorers: { default: { name: 'Arbiscan', url: 'https://sepolia.arbiscan.io' } },
+  testnet: true,
+} as const satisfies Chain
+
 export const CHIADO = {
   id: 10200,
   name: 'Gnosis Chiado',
@@ -20,8 +38,19 @@ export const BASE_SEPOLIA = {
 } as const satisfies Chain
 
 export const KNOWN_CHAINS: Record<number, Chain> = {
-  [CHIADO.id]: CHIADO,
+  [SEPOLIA.id]: SEPOLIA,
   [BASE_SEPOLIA.id]: BASE_SEPOLIA,
+  [ARBITRUM_SEPOLIA.id]: ARBITRUM_SEPOLIA,
+  [CHIADO.id]: CHIADO,
+}
+
+/** The chains the setup tool offers, in the order it offers them. */
+export const DEMO_CHAINS = [SEPOLIA, BASE_SEPOLIA, ARBITRUM_SEPOLIA] as const
+
+/** A block explorer link for a transaction, or null if we do not know the explorer. */
+export function txUrl(chainId: number, hash: `0x${string}`): string | null {
+  const base = KNOWN_CHAINS[chainId]?.blockExplorers?.default.url
+  return base ? `${base}/tx/${hash}` : null
 }
 
 /** A chain object for whatever id a setup code names, so a local anvil still works. */

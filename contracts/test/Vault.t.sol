@@ -292,90 +292,166 @@ contract VaultTest is Base {
         Policy memory p = basePolicy();
         uint256 n = vault.nonce();
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = signSetPolicy(policyHash(p), n, deadline);
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
 
         vm.prank(owner);
-        vault.setPolicy(p, n, deadline, sig);
+        vault.setPolicy(p, n, deadline, root, noProof(), sig);
 
         vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(CellierVault.BadNonce.selector, n + 1));
-        vault.setPolicy(p, n, deadline, sig);
+        vault.setPolicy(p, n, deadline, root, noProof(), sig);
     }
 
     function test_aPolicySignatureExpires() public {
         Policy memory p = basePolicy();
         uint256 n = vault.nonce();
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = signSetPolicy(policyHash(p), n, deadline);
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
 
         vm.warp(deadline + 1);
         vm.prank(owner);
         vm.expectRevert(CellierVault.Expired.selector);
-        vault.setPolicy(p, n, deadline, sig);
+        vault.setPolicy(p, n, deadline, root, noProof(), sig);
     }
 
     function test_aSignatureFromAnyOtherKeyIsRefused() public {
         Policy memory p = basePolicy();
         uint256 n = vault.nonce();
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = sign(
-            OTHER_PK,
-            keccak256(
-                abi.encode(
-                    SET_POLICY_TYPEHASH, block.chainid, address(vault), policyHash(p), n, deadline
-                )
-            )
-        );
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(OTHER_PK, root, deadline);
 
         vm.prank(owner);
         vm.expectRevert(CellierVault.BadSignature.selector);
-        vault.setPolicy(p, n, deadline, sig);
+        vault.setPolicy(p, n, deadline, root, noProof(), sig);
     }
 
     function test_onlyTheOwnerMaySendADabaoAuthorisedCall() public {
         Policy memory p = basePolicy();
         uint256 n = vault.nonce();
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = signSetPolicy(policyHash(p), n, deadline);
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
 
         vm.prank(stranger);
         vm.expectRevert(CellierVault.NotOwner.selector);
-        vault.setPolicy(p, n, deadline, sig);
+        vault.setPolicy(p, n, deadline, root, noProof(), sig);
     }
 
-    function test_aPolicySignedForOneChainDoesNotWorkOnAnother() public {
+    // --- one press, every chain ------------------------------------------------------------
+
+    function test_onePressAuthorisesEveryChain() public {
+        // Three leaves: this vault on this chain, and two stand-ins for the same policy on
+        // other chains. One signature over the root covers all three.
         Policy memory p = basePolicy();
         uint256 n = vault.nonce();
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = signSetPolicy(policyHash(p), n, deadline);
 
-        vm.chainId(84532);
+        bytes32 mine = leafFor(vault, policyHash(p), n);
+        bytes32 onBase = keccak256(abi.encode(uint256(84532), address(vault), policyHash(p), n));
+        bytes32 onArb = keccak256(abi.encode(uint256(421614), address(vault), policyHash(p), n));
+
+        bytes32 root = parent(parent(mine, onBase), onArb);
+        bytes32[] memory proof = new bytes32[](2);
+        proof[0] = onBase;
+        proof[1] = onArb;
+
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
         vm.prank(owner);
-        vm.expectRevert(CellierVault.BadSignature.selector);
-        vault.setPolicy(p, n, deadline, sig);
+        vault.setPolicy(p, n, deadline, root, proof, sig);
+
+        assertEq(vault.currentPolicyHash(), policyHash(p));
     }
 
-    function test_aPolicySignedForOneVaultDoesNotWorkOnAnother() public {
-        // Same owner, same Dabao, different salt: the address differs, and so must the
-        // signature.
+    function test_theRootIsSignedUnderADomainThatNamesNoChain() public {
+        // This is what makes one signature usable on three chains: the domain carries only
+        // the name and version, so it is byte-identical everywhere. The chain is pinned in
+        // the leaf instead.
+        bytes32 here = rootDomainSeparator();
+        vm.chainId(421614);
+        assertEq(rootDomainSeparator(), here);
+        // And the per-chain domain, used for rotation and unfreeze, still is not.
+        assertTrue(vault.domainSeparator() != here);
+    }
+
+    function test_aLeafForAnotherChainIsNotThisVaultsLeaf() public {
+        // The signature verifies — it is chain-agnostic by design — but the leaf this
+        // vault computes on the other chain is not in the root, so nothing is set.
+        Policy memory p = basePolicy();
+        uint256 n = vault.nonce();
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
+
+        vm.chainId(84532);
+        bytes32 wouldBe = leafFor(vault, policyHash(p), n);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(CellierVault.NotInRoot.selector, wouldBe));
+        vault.setPolicy(p, n, deadline, root, noProof(), sig);
+    }
+
+    function test_aLeafForAnotherVaultIsRefused() public {
         vm.prank(owner);
         CellierVault other = factory.deploy(owner, dabao, hotKey, REPLACE_DELAY, bytes32("v2"));
 
         Policy memory p = basePolicy();
-        uint256 n = 0;
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = signSetPolicy(policyHash(p), n, deadline);
+        bytes32 root = leafFor(vault, policyHash(p), 0);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
 
         vm.prank(owner);
-        vm.expectRevert(CellierVault.BadSignature.selector);
-        other.setPolicy(p, n, deadline, sig);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CellierVault.NotInRoot.selector, leafFor(other, policyHash(p), 0)
+            )
+        );
+        other.setPolicy(p, 0, deadline, root, noProof(), sig);
+    }
+
+    function test_aPolicyThatWasNotTheOneSignedIsRefused() public {
+        // The root commits to the policy hash, so editing the policy after the signature
+        // leaves the leaf outside the root.
+        Policy memory signedPolicy = basePolicy();
+        uint256 n = vault.nonce();
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 root = leafFor(vault, policyHash(signedPolicy), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
+
+        Policy memory tampered = basePolicy();
+        tampered.caps[0].perDay = 100 ether;
+
+        vm.prank(owner);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                CellierVault.NotInRoot.selector, leafFor(vault, policyHash(tampered), n)
+            )
+        );
+        vault.setPolicy(tampered, n, deadline, root, noProof(), sig);
+    }
+
+    function test_aProofThatDoesNotReachTheRootIsRefused() public {
+        Policy memory p = basePolicy();
+        uint256 n = vault.nonce();
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
+
+        bytes32[] memory junk = new bytes32[](1);
+        junk[0] = keccak256("not a sibling");
+
+        vm.prank(owner);
+        vm.expectRevert();
+        vault.setPolicy(p, n, deadline, root, junk, sig);
     }
 
     function test_aMalleableSignatureIsRefused() public {
         Policy memory p = basePolicy();
         uint256 n = vault.nonce();
         uint256 deadline = block.timestamp + 1 hours;
-        bytes memory sig = signSetPolicy(policyHash(p), n, deadline);
+        bytes32 root = leafFor(vault, policyHash(p), n);
+        bytes memory sig = signPolicyRoot(DABAO_PK, root, deadline);
 
         // Flip (r, s, v) to the other valid encoding of the same signature.
         bytes32 r;
@@ -387,18 +463,20 @@ contract VaultTest is Base {
             v := byte(0, mload(add(sig, 96)))
         }
         uint256 n_ = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
-        bytes memory flipped = abi.encodePacked(r, bytes32(n_ - uint256(s)), v == 27 ? uint8(28) : uint8(27));
+        bytes memory flipped =
+            abi.encodePacked(r, bytes32(n_ - uint256(s)), v == 27 ? uint8(28) : uint8(27));
 
         vm.prank(owner);
         vm.expectRevert(CellierVault.BadSignature.selector);
-        vault.setPolicy(p, n, deadline, flipped);
+        vault.setPolicy(p, n, deadline, root, noProof(), flipped);
     }
 
     function test_aSignatureOfTheWrongLengthIsRefused() public {
         Policy memory p = basePolicy();
+        uint256 deadline = block.timestamp + 1 hours;
         vm.prank(owner);
         vm.expectRevert(CellierVault.BadSignature.selector);
-        vault.setPolicy(p, 0, block.timestamp + 1 hours, hex"1234");
+        vault.setPolicy(p, 0, deadline, leafFor(vault, policyHash(p), 0), noProof(), hex"1234");
     }
 
     // --- freeze ---------------------------------------------------------------------------
@@ -527,9 +605,11 @@ contract VaultTest is Base {
 
         Policy memory p = basePolicy();
         uint256 n2 = vault.nonce();
+        bytes32 root = leafFor(vault, policyHash(p), n2);
+        bytes memory stale = signPolicyRoot(DABAO_PK, root, deadline);
         vm.prank(owner);
         vm.expectRevert(CellierVault.BadSignature.selector);
-        vault.setPolicy(p, n2, deadline, signSetPolicy(policyHash(p), n2, deadline));
+        vault.setPolicy(p, n2, deadline, root, noProof(), stale);
     }
 
     function test_theOwnerCanCallOffAReplacement() public {

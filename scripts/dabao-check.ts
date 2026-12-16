@@ -22,7 +22,16 @@ import {
 } from 'viem'
 import type { Abi, Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { buildPolicy, policyHash, setPolicyMessage, chainFor, VAULT_ABI, FACTORY_ABI } from '@cellier/shared'
+import {
+  buildPolicy,
+  policyHash,
+  policyLeaf,
+  buildTree,
+  setPolicyRootMessage,
+  chainFor,
+  VAULT_ABI,
+  FACTORY_ABI,
+} from '@cellier/shared'
 import type { Recipe, ParamValues } from '@cellier/shared'
 
 const ROOT = new URL('..', import.meta.url)
@@ -109,7 +118,9 @@ async function main(): Promise<void> {
   const nonce = await reader.readContract({ address: vault, abi: VAULT_ABI, functionName: 'nonce' })
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600)
 
-  const typed = setPolicyMessage({ chainId: 10200, vault, policyHash: hash, nonce, deadline })
+  // One chain here, so the tree is one leaf: root == leaf, proof empty.
+  const tree = buildTree([policyLeaf({ chainId: 10200, vault, policyHash: hash, nonce })])
+  const typed = setPolicyRootMessage({ root: tree.root, deadline })
   const payload = JSON.parse(
     JSON.stringify(typed, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)),
   ) as Record<string, unknown>
@@ -135,7 +146,7 @@ async function main(): Promise<void> {
     address: vault,
     abi: VAULT_ABI,
     functionName: 'setPolicy',
-    args: [policy, nonce, deadline, signature],
+    args: [policy, nonce, deadline, tree.root, tree.proofs[0]!, signature],
     account: owner,
     chain: null,
   })

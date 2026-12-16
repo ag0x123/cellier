@@ -18,7 +18,7 @@ import {
 import { encode, decodeOne, Tag } from '../src/cbor.js'
 import type { CborValue } from '../src/cbor.js'
 import { SoftwareDabao } from '../src/signer.js'
-import { setPolicyMessage } from '@cellier/shared'
+import { setPolicyRootMessage } from '@cellier/shared'
 
 const hex = (b: Uint8Array) => bytesToHex(b)
 
@@ -111,11 +111,8 @@ test('a bad derivation path is refused before anything is sent', () => {
 
 // --- the sign request ----------------------------------------------------------------
 
-const typed = setPolicyMessage({
-  chainId: 10200,
-  vault: '0x1111111111111111111111111111111111111111',
-  policyHash: `0x${'ab'.repeat(32)}`,
-  nonce: 0n,
+const typed = setPolicyRootMessage({
+  root: `0x${'ab'.repeat(32)}`,
   deadline: 1_800_000_000n,
 })
 
@@ -138,9 +135,11 @@ test('a typed-data request carries the json, the type and the path', () => {
     primaryType: string
     message: Record<string, string>
   }
-  assert.equal(json.primaryType, 'SetPolicy')
-  assert.equal(json.message.nonce, '0')
+  assert.equal(json.primaryType, 'SetPolicyRoot')
   assert.equal(json.message.deadline, '1800000000')
+  // No chain and no verifying contract in the domain: that is what lets one press cover
+  // three chains.
+  assert.deepEqual(json.domain, { name: 'Cellier', version: '1' })
 })
 
 test('a signature for someone else’s request is refused', () => {

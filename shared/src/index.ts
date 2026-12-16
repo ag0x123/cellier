@@ -1,5 +1,6 @@
 export * from './types.js'
 export * from './policy.js'
+export * from './merkle.js'
 export * from './eip712.js'
 export * from './setupcode.js'
 export * from './summary.js'

@@ -28,7 +28,9 @@ import {
   describe as describePolicy,
   encodeSetupCode,
   selectorFor,
-  setPolicyMessage,
+  setPolicyRootMessage,
+  policyLeaf,
+  buildTree,
   setHotKeyMessage,
   unfreezeMessage,
   confirmDabaoMessage,
@@ -250,6 +252,10 @@ async function main(): Promise<void> {
   const gateway = recipe('swarm-gateway.json')
   const signed: Record<number, { hash: `0x${string}`; nonce: bigint; deadline: bigint }> = {}
 
+  // One tree over both chains, one signature over its root. This is the whole point of the
+  // scheme: the operator presses once, and both vaults are authorised.
+  const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600)
+  const plans = []
   for (const chain of [chiado, base]) {
     const policy = buildPolicy(gateway, chain.id, values)
     const hash = policyHash(policy)
@@ -258,29 +264,56 @@ async function main(): Promise<void> {
       abi: VAULT_ABI,
       functionName: 'nonce',
     })
-    const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600)
-    const sig = await dabao.signTypedData(
-      setPolicyMessage({ chainId: chain.id, vault: chain.vault, policyHash: hash, nonce, deadline }),
-    )
+    plans.push({ chain, policy, hash, nonce })
+  }
 
-    const tx = await chain.wallet.writeContract({
-      address: chain.vault,
+  const tree = buildTree(
+    plans.map((plan) =>
+      policyLeaf({
+        chainId: plan.chain.id,
+        vault: plan.chain.vault,
+        policyHash: plan.hash,
+        nonce: plan.nonce,
+      }),
+    ),
+  )
+  const sig = await dabao.signTypedData(setPolicyRootMessage({ root: tree.root, deadline }))
+  ok('one signature covers every chain', typeof sig === 'string' && sig.length === 132)
+
+  for (const [i, plan] of plans.entries()) {
+    const tx = await plan.chain.wallet.writeContract({
+      address: plan.chain.vault,
       abi: VAULT_ABI,
       functionName: 'setPolicy',
-      args: [policy, nonce, deadline, sig],
+      args: [plan.policy, plan.nonce, deadline, tree.root, tree.proofs[i]!, sig],
       account: owner,
       chain: null,
     })
-    await chain.reader.waitForTransactionReceipt({ hash: tx })
+    await plan.chain.reader.waitForTransactionReceipt({ hash: tx })
 
-    const onChain = await chain.reader.readContract({
-      address: chain.vault,
+    const onChain = await plan.chain.reader.readContract({
+      address: plan.chain.vault,
       abi: VAULT_ABI,
       functionName: 'currentPolicyHash',
     })
-    ok(`chain ${chain.id}: the hash on chain is the one that was signed`, onChain === hash)
-    signed[chain.id] = { hash, nonce, deadline }
+    ok(`chain ${plan.chain.id}: the hash on chain is the one that was signed`, onChain === plan.hash)
+    signed[plan.chain.id] = { hash: plan.hash, nonce: plan.nonce, deadline }
   }
+
+  // And a leaf from that same tree is refused by the wrong vault.
+  await reverts(
+    'the other chain’s leaf is not accepted here',
+    () =>
+      plans[0]!.chain.wallet.writeContract({
+        address: plans[0]!.chain.vault,
+        abi: VAULT_ABI,
+        functionName: 'setPolicy',
+        args: [plans[1]!.policy, plans[0]!.nonce, deadline, tree.root, tree.proofs[1]!, sig],
+        account: owner,
+        chain: null,
+      }),
+    /NotInRoot|revert/i,
+  )
 
   // The summary a person would have read before signing.
   console.log('\n  what the operator was shown for chain 10200:')
@@ -413,7 +446,6 @@ async function main(): Promise<void> {
     abi: VAULT_ABI,
     functionName: 'nonce',
   })
-  const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600)
   const unfreezeSig = await dabao.signTypedData(
     unfreezeMessage({ chainId: 10200, vault: chiado.vault, nonce: nonceNow, deadline }),
   )
@@ -534,8 +566,11 @@ async function main(): Promise<void> {
   const nAfter = await chiado.reader.readContract({ address: chiado.vault, abi: VAULT_ABI, functionName: 'nonce' })
   const dAfter = BigInt(Math.floor(Date.now() / 1000) + 7200)
   const policy = buildPolicy(gateway, 10200, values)
+  const staleTree = buildTree([
+    policyLeaf({ chainId: 10200, vault: chiado.vault, policyHash: policyHash(policy), nonce: nAfter }),
+  ])
   const staleSig = await dabao.signTypedData(
-    setPolicyMessage({ chainId: 10200, vault: chiado.vault, policyHash: policyHash(policy), nonce: nAfter, deadline: dAfter }),
+    setPolicyRootMessage({ root: staleTree.root, deadline: dAfter }),
   )
   await reverts(
     'and the old one is revoked',
@@ -544,7 +579,7 @@ async function main(): Promise<void> {
         address: chiado.vault,
         abi: VAULT_ABI,
         functionName: 'setPolicy',
-        args: [policy, nAfter, dAfter, staleSig],
+        args: [policy, nAfter, dAfter, staleTree.root, staleTree.proofs[0]!, staleSig],
         account: owner,
         chain: null,
       }),

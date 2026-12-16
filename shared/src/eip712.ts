@@ -1,17 +1,21 @@
 import type { TypedDataDomain } from 'viem'
 
 /**
- * The four messages the Dabao signs. Each repeats `chainId` and `vault` in the body even
- * though both are already in the domain: the device has no screen, so a host that
- * displays the message is the only place those two facts can be read, and a message that
- * carries them cannot be re-shown as if it belonged to another chain or another vault.
+ * The four messages the Dabao signs.
+ *
+ * `SetPolicyRoot` is the odd one out, and deliberately so: one press has to authorise
+ * every chain, so it is signed under a domain that names no chain and no contract — name
+ * and version only, which EIP-712 allows. What pins it down is the leaf, which carries the
+ * chain id, the vault, the policy hash and that vault's nonce, and which each vault checks
+ * against the signed root itself.
+ *
+ * The other three stay per-chain, and repeat `chainId` and `vault` in the body even though
+ * both are already in their domain: the device has no screen, so a host that displays the
+ * message is the only place those facts can be read.
  */
 export const TYPES = {
-  SetPolicy: [
-    { name: 'chainId', type: 'uint256' },
-    { name: 'vault', type: 'address' },
-    { name: 'policyHash', type: 'bytes32' },
-    { name: 'nonce', type: 'uint256' },
+  SetPolicyRoot: [
+    { name: 'root', type: 'bytes32' },
     { name: 'deadline', type: 'uint256' },
   ],
   SetHotKey: [
@@ -40,25 +44,18 @@ export function domain(chainId: number, vault: `0x${string}`): TypedDataDomain {
   return { name: 'Cellier', version: '1', chainId, verifyingContract: vault }
 }
 
-/** The full EIP-712 payload for a policy change, ready to hand to a signer. */
-export function setPolicyMessage(args: {
-  chainId: number
-  vault: `0x${string}`
-  policyHash: `0x${string}`
-  nonce: bigint
-  deadline: bigint
-}) {
+/** Chain-agnostic, so one signature is valid on every chain. */
+export const ROOT_DOMAIN: TypedDataDomain = { name: 'Cellier', version: '1' }
+
+/**
+ * The one payload the Dabao is asked to sign for a policy, however many chains it covers.
+ */
+export function setPolicyRootMessage(args: { root: `0x${string}`; deadline: bigint }) {
   return {
-    domain: domain(args.chainId, args.vault),
-    types: { SetPolicy: TYPES.SetPolicy },
-    primaryType: 'SetPolicy' as const,
-    message: {
-      chainId: BigInt(args.chainId),
-      vault: args.vault,
-      policyHash: args.policyHash,
-      nonce: args.nonce,
-      deadline: args.deadline,
-    },
+    domain: ROOT_DOMAIN,
+    types: { SetPolicyRoot: TYPES.SetPolicyRoot },
+    primaryType: 'SetPolicyRoot' as const,
+    message: { root: args.root, deadline: args.deadline },
   }
 }
 
