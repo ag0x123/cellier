@@ -1,0 +1,160 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-12 18:06:44.000000000 +0100
++++ b/Cargo.toml	2026-12-16 01:58:23.000000000 +0100
+@@ -37,10 +37,15 @@
+ keystore-api = { path = "../../xous-core/libs/keystore-api", optional = true, features = ["gen2", "app-keys"] }
+ xous-ipc = { version = "0.10.11", optional = true }
+ utralib = { version = "0.1.27", optional = true, default-features = false }
++# the PROG button read, behind `require-press`
++bao1x-hal = { path = "../../xous-core/libs/bao1x-hal", optional = true }
+ 
+ [features]
+ board-dabao = ["usb-bao1x", "bao1x-api", "keystore-api", "xous-ipc"]
+ bao1x = ["utralib/bao1x"]
++# Hold every sign request until the PROG button is pressed. Device builds only: the pad
++# it reads is PC13, which does not exist in the emulator.
++require-press = ["bao1x-hal", "board-dabao"]
+ 
+ [patch.crates-io]
+ getrandom = { path = "../../xous-core/imports/getrandom" }
+diff -ruN a/src/main.rs b/src/main.rs
+--- a/src/main.rs	2026-12-12 18:06:44.000000000 +0100
++++ b/src/main.rs	2026-12-16 01:58:23.000000000 +0100
+@@ -10,6 +10,7 @@
+ //! for test networks and small amounts only.
+ #[allow(dead_code)] // error codes and helpers the burner doesn't use
+ mod protocol;
++mod press;
+ mod transport;
+ 
+ use protocol::{ErrorCode, Request, TYPE_CUSTOM, TYPE_ERC4527};
+@@ -201,7 +202,8 @@
+         Ok(protocol::encode_frame(TYPE_CUSTOM, &reply))
+     }
+ 
+-    /// ERC-4527 `eth-sign-request`: signed without review.
++    /// ERC-4527 `eth-sign-request`. With `require-press` on, held until the PROG button
++    /// is pressed; without it, signed at once, as the stock burner does.
+     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+         let req = signer_decoding::decode_sign_request(message)
+             .map_err(|e| error(ErrorCode::InvalidRequest, &e.to_string()))?;
+@@ -210,6 +212,10 @@
+         if req.address.is_some_and(|a| a != signer_signing::address_of(&key)) {
+             return Err(error(ErrorCode::InvalidRequest, "address mismatch: not this device's key"));
+         }
++        // After the request is understood and before anything is signed: a malformed
++        // request should fail on its own merits rather than after a ten second wait, and a
++        // press should never be spent on a request that was going to be refused anyway.
++        press::require().map_err(|r| error(r.code, r.message))?;
+         let sig = signer_signing::sign_request(&req, &key).map_err(|e| {
+             log::error!("signing failed: {e}");
+             error(ErrorCode::Internal, &e.to_string())
+diff -ruN a/src/press.rs b/src/press.rs
+--- a/src/press.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/press.rs	2026-12-16 02:04:44.000000000 +0100
+@@ -0,0 +1,105 @@
++//! Require a physical press on the PROG button before the device will sign.
++//!
++//! The burner's own README is blunt about what it is: "Anyone who can reach the USB port
++//! can sign anything". That is fine for a burner and not fine for a key that governs a
++//! vault, so this module is the one thing Cellier changes about the firmware — a request
++//! is held until somebody presses the button on the board, and refused if nobody does
++//! within ten seconds.
++//!
++//! ## The pin is shared, and that is the whole difficulty
++//!
++//! PROG is PC13, which is also the USB SE0 drive. `bao1x_hal::board::dabao` says so in
++//! as many words: `setup_usb_pins` "side-effects the boot switch reading" and
++//! `setup_boot_pin` "side-effects SE0". Reading the button therefore means turning the
++//! pad around to an input with its pull-up on, sampling it, and turning it back to an
++//! output — while a USB interface is live on the other side of it.
++//!
++//! Everything about that sequence is contained here, in one function, for exactly that
++//! reason. If a press ever knocks the USB interface over, this is the only place to look.
++//!
++//! ## What is and is not known
++//!
++//! Known, from the hardware notes: pressing PROG while the burner is running does not
++//! break USB.
++//!
++//! Not known, and not verifiable without a board running this image: whether flipping the
++//! pad's direction mid-session has the same property. The polling loop below restores the
++//! pad on every exit path, including the timeout, and samples on a slow cadence rather
++//! than spinning on it.
++
++use crate::protocol::ErrorCode;
++
++/// How long the operator has to reach the board.
++pub const WINDOW_MS: u64 = 10_000;
++
++/// How often the pad is sampled. Slow on purpose: the pad is shared with USB SE0, so this
++/// is the number to raise first if a press ever disturbs the link.
++#[cfg(feature = "require-press")]
++const POLL_MS: u64 = 50;
++
++/// Debounce, in consecutive low samples. At 50 ms a piece this is 100 ms of contact.
++#[cfg(feature = "require-press")]
++const SETTLE: u32 = 2;
++
++pub struct Rejected {
++    pub code: ErrorCode,
++    pub message: &'static str,
++}
++
++// Without the feature, `require` takes no decision and the window is only documentation.
++#[cfg(not(feature = "require-press"))]
++const _: u64 = WINDOW_MS;
++
++/// Block until the button is pressed, or refuse.
++///
++/// With the `require-press` feature off this returns immediately and the device behaves
++/// exactly as the stock burner does — which is what the emulator and the unit tests want,
++/// and what the README has to keep saying until the feature is on.
++#[cfg(not(feature = "require-press"))]
++pub fn require() -> Result<(), Rejected> {
++    Ok(())
++}
++
++#[cfg(feature = "require-press")]
++pub fn require() -> Result<(), Rejected> {
++    use bao1x_api::{IoxValue, IoxPort};
++    use bao1x_hal::board::dabao::{setup_boot_pin, setup_usb_pins};
++    use bao1x_hal::iox::Iox;
++
++    let iox = Iox::new(utralib::generated::utra::iox::HW_IOX_BASE as *mut u32);
++
++    // Turn the pad around to read it. Restored on every path out of this function.
++    let (port, pin) = setup_boot_pin(&iox);
++    debug_assert!(matches!(port, IoxPort::PC) && pin == 13);
++
++    let deadline = WINDOW_MS / POLL_MS;
++    let mut low = 0u32;
++    let mut pressed = false;
++
++    log::info!("waiting up to {}ms for a press on PROG", WINDOW_MS);
++    for _ in 0..deadline {
++        // The pad has its pull-up on, so a press reads low.
++        if iox.get_gpio_pin(port, pin) == IoxValue::Low {
++            low += 1;
++            if low >= SETTLE {
++                pressed = true;
++                break;
++            }
++        } else {
++            low = 0;
++        }
++        xous::yield_slice();
++        std::thread::sleep(std::time::Duration::from_millis(POLL_MS));
++    }
++
++    // Give USB its pin back before returning, whatever happened.
++    setup_usb_pins(&iox);
++
++    if pressed {
++        log::info!("press registered");
++        Ok(())
++    } else {
++        log::info!("no press within the window: refusing to sign");
++        Err(Rejected { code: ErrorCode::UserRejected, message: "no button press within 10s" })
++    }
++}
