@@ -1,0 +1,14 @@
+{
+  "name": "cellier",
+  "private": true,
+  "type": "module",
+  "workspaces": ["shared", "server", "local"],
+  "scripts": {
+    "build": "npm run build -w @cellier/shared && npm run build -w @cellier/server",
+    "test": "npm run test -w @cellier/shared && npm run test -w @cellier/server",
+    "test:contracts": "cd contracts && forge test",
+    "e2e": "./scripts/e2e.sh",
+    "ui": "npm run dev -w @cellier/local"
+  },
+  "engines": { "node": ">=22" }
+}
