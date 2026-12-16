@@ -34,3 +34,4 @@ playwright-report/
 .venv/
 local/dist/
 scripts/.e2e/
+scripts/.dabao/
