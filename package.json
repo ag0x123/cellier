@@ -4,6 +4,7 @@
   "type": "module",
   "workspaces": ["shared", "server", "local"],
   "scripts": {
+    "postinstall": "npm run build -w @cellier/shared",
     "build": "npm run build -w @cellier/shared && npm run build -w @cellier/server",
     "test": "npm run test -w @cellier/shared && npm run test -w @cellier/server && npm run test -w @cellier/local",
     "test:contracts": "cd contracts && forge test",
