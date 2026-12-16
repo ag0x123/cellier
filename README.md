@@ -64,3 +64,8 @@ see [`firmware/README.md`](firmware/README.md) to rebuild on another pad.
 ## Not yet
 
 Testnet deploy links, device test of the jumper build, Dabao with a screen (V2), MCP setup.
+
+## License
+
+MIT OR Apache-2.0, at your option. © 2026 ag0x123.
+See [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE).
