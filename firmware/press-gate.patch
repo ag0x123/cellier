@@ -1,71 +1,8 @@
-diff --git a/dabao-app-eth-burner/Cargo.lock b/dabao-app-eth-burner/Cargo.lock
-index cbcfdaa..92adfc5 100644
---- a/dabao-app-eth-burner/Cargo.lock
-+++ b/dabao-app-eth-burner/Cargo.lock
-@@ -636,6 +636,31 @@ dependencies = [
-  "xous-ipc",
- ]
- 
-+[[package]]
-+name = "bao1x-hal"
-+version = "0.1.0"
-+dependencies = [
-+ "arbitrary-int",
-+ "bao1x-api",
-+ "bitbybit",
-+ "bitfield",
-+ "bitflags 1.3.2",
-+ "bytemuck",
-+ "either",
-+ "log",
-+ "num-derive",
-+ "num-traits",
-+ "rand_chacha 0.3.1",
-+ "rkyv",
-+ "usb-device",
-+ "utralib",
-+ "xous",
-+ "xous-api-names",
-+ "xous-api-ticktimer",
-+ "xous-ipc",
-+ "xous-riscv",
-+]
-+
- [[package]]
- name = "bare-metal"
- version = "0.2.4"
-@@ -747,6 +772,12 @@ dependencies = [
-  "hex-conservative 0.2.3",
- ]
- 
-+[[package]]
-+name = "bitfield"
-+version = "0.13.2"
-+source = "registry+https://github.com/rust-lang/crates.io-index"
-+checksum = "46afbd2983a5d5a7bd740ccb198caf5b82f45c40c09c0eed36052d91cb92e719"
-+
- [[package]]
- name = "bitflags"
- version = "1.3.2"
-@@ -1120,6 +1151,7 @@ name = "dabao-eth-burner"
- version = "0.1.0"
- dependencies = [
-  "bao1x-api",
-+ "bao1x-hal",
-  "ciborium",
-  "getrandom 0.2.12",
-  "keystore-api",
 diff --git a/dabao-app-eth-burner/Cargo.toml b/dabao-app-eth-burner/Cargo.toml
-index 0a52cb9..4e1e489 100644
+index 0a52cb9..5d214cb 100644
 --- a/dabao-app-eth-burner/Cargo.toml
 +++ b/dabao-app-eth-burner/Cargo.toml
-@@ -37,10 +37,24 @@ bao1x-api = { path = "../../xous-core/libs/bao1x-api", optional = true, features
- keystore-api = { path = "../../xous-core/libs/keystore-api", optional = true, features = ["gen2", "app-keys"] }
- xous-ipc = { version = "0.10.11", optional = true }
- utralib = { version = "0.1.27", optional = true, default-features = false }
-+# the PROG button read, behind `require-press`
-+bao1x-hal = { path = "../../xous-core/libs/bao1x-hal", optional = true, default-features = false }
- 
+@@ -41,6 +41,14 @@ utralib = { version = "0.1.27", optional = true, default-features = false }
  [features]
  board-dabao = ["usb-bao1x", "bao1x-api", "keystore-api", "xous-ipc"]
  bao1x = ["utralib/bao1x"]
@@ -73,14 +10,10 @@ index 0a52cb9..4e1e489 100644
 +# it reads is PC13, which does not exist in the emulator.
 +# bao1x-hal's pin access needs its own board flag, and `AtomicCsr` — which its CSR
 +# wrappers are built on — only exists when utralib is built with `std`.
-+require-press = [
-+    "bao1x-hal",
-+    "bao1x-hal/board-dabao",
-+    "bao1x-hal/std",
-+    "utralib/std",
-+    "board-dabao",
-+    "bao1x-api/std",
-+]
++# Hold every sign request until the PROG button is pressed. Device builds only: the pin it
++# reads is PC13, which does not exist in the emulator. The read goes over IPC to
++# `bao1x-hal-service`, so nothing here needs the hardware page or utralib.
++require-press = ["board-dabao", "bao1x-api/std"]
  
  [patch.crates-io]
  getrandom = { path = "../../xous-core/imports/getrandom" }
@@ -119,7 +52,7 @@ index 49e8b55..da34e07 100644
              error(ErrorCode::Internal, &e.to_string())
 diff --git a/dabao-app-eth-burner/src/press.rs b/dabao-app-eth-burner/src/press.rs
 new file mode 100644
-index 0000000..1e963bf
+index 0000000..6427a6d
 --- /dev/null
 +++ b/dabao-app-eth-burner/src/press.rs
 @@ -0,0 +1,117 @@
@@ -131,42 +64,43 @@ index 0000000..1e963bf
 +//! is held until somebody presses the button on the board, and refused if nobody does
 +//! within ten seconds.
 +//!
-+//! ## The pin is shared, and that is the whole difficulty
++//! ## Read the pin. Do not configure it.
 +//!
-+//! PROG is PC13, which is also the USB SE0 drive. `bao1x_hal::board::dabao` says so in
-+//! as many words: `setup_usb_pins` "side-effects the boot switch reading" and
-+//! `setup_boot_pin` "side-effects SE0". Reading the button means turning the pad around
-+//! to an input with its pull-up on, sampling it, and turning it back — while a USB
-+//! interface is live on the other side of it.
++//! PROG is PC13, which is also the USB SE0 drive, and `bao1x_hal::board::dabao` warns in
++//! both directions: `setup_usb_pins` "side-effects the boot switch reading",
++//! `setup_boot_pin` "side-effects SE0". That reads like the button cannot be sampled while
++//! USB is up, but the opposite is true, and `services/usb-bao1x/src/main.rs` says why:
 +//!
-+//! So the pad is turned around for one sample at a time and put straight back, rather
-+//! than being held as an input for the whole ten seconds. Between samples USB has its pin.
++//! ```text
++//! let (se0_port, se0_pin) = bao1x_hal::board::setup_usb_pins(&iox);
++//! iox.set_gpio_pin_dir(se0_port, se0_pin, IoxDir::Input); // release SE0 state, allowing for enumeration
++//! ```
 +//!
-+//! ## Everything goes through the HAL server
++//! The USB service leaves PC13 **as an input with its pull-up on**, because releasing SE0
++//! is what lets the device enumerate at all. That is already the configuration a button
++//! read wants, so this samples the pin and changes nothing.
 +//!
-+//! The first version of this mapped the IOX block itself, the way a driver would. On a
-+//! dabao image that is wrong twice over: `bao1x-hal-service` has already claimed that
-+//! hardware page, and an app that dereferences the physical address faults and is killed —
-+//! leaving the USB interface still enumerated, because the USB *service* is a different
-+//! process, and the device answering nothing at all. Which is exactly what it did.
++//! Driving the pad is what breaks the link: an earlier version of this called
++//! `setup_boot_pin` to sample and `setup_usb_pins` to restore, and the restore — which
++//! makes PC13 an output again — asserted SE0 and dropped the board off the bus mid-request,
++//! not to return until it was replugged. One sample, no configuration, is both simpler and
++//! the only thing that survives.
 +//!
-+//! `IoxHal` is the same operations over IPC to the service that owns the block. It is
-+//! both correct and, as it happens, the only thing that works.
++//! ## Everything else goes through the HAL server
 +//!
-+//! ## Known and not known
-+//!
-+//! Known from the hardware notes: pressing PROG while the burner runs does not break USB.
-+//! Not known until a board runs this: whether a brief direction flip has the same
-+//! property. If a press ever drops the link, this function is the only place to look.
++//! A first version mapped the IOX block itself, as a driver would, with
++//! `Iox::new(HW_IOX_BASE as *mut u32)` — a *physical* address. In an app that is an
++//! unmapped dereference: the process faults and is killed while the USB interface stays
++//! enumerated, because the USB service is a different process, so the board answers
++//! nothing at all and looks wedged rather than dead. `bao1x-hal-service` owns that page
++//! and exposes the pin operations over IPC; `IoxHal` is its client.
 +
 +use crate::protocol::ErrorCode;
 +
 +/// How long the operator has to reach the board.
 +pub const WINDOW_MS: u64 = 10_000;
 +
-+/// How often the pad is sampled. The pad is shared with USB SE0, so this is the number to
-+/// raise first if a press ever disturbs the link: it is the gap during which USB has its
-+/// pin uninterrupted.
++/// How often the pin is sampled.
 +#[cfg(feature = "require-press")]
 +const POLL_MS: u64 = 50;
 +
@@ -186,8 +120,8 @@ index 0000000..1e963bf
 +/// Block until the button is pressed, or refuse.
 +///
 +/// With the `require-press` feature off this returns immediately and the device behaves
-+/// exactly as the stock burner does — which is what the emulator and the unit tests want,
-+/// and what the README has to keep saying until the feature is on.
++/// exactly as the stock burner does — which is what the emulator and the existing tools
++/// expect, and what the README has to keep saying until the feature is on.
 +#[cfg(not(feature = "require-press"))]
 +pub fn require() -> Result<(), Rejected> {
 +    Ok(())
@@ -197,7 +131,11 @@ index 0000000..1e963bf
 +pub fn require() -> Result<(), Rejected> {
 +    use bao1x_api::iox::IoxHal;
 +    use bao1x_api::{IoxPort, IoxValue, SERVER_NAME_BAO1X_HAL};
-+    use bao1x_hal::board::dabao::{setup_boot_pin, setup_usb_pins};
++
++    /// PROG, per `bao1x_hal::board::dabao`'s `SE0_PORT`/`SE0_PIN`. Named here rather than
++    /// imported so that nothing in this file can be mistaken for pin *configuration*.
++    const PROG_PORT: IoxPort = IoxPort::PC;
++    const PROG_PIN: u8 = 13;
 +
 +    // Checked before `IoxHal::new()`, which panics rather than returning on a failed
 +    // connection — and a panic here kills the app and takes the whole signer down with it.
@@ -218,14 +156,9 @@ index 0000000..1e963bf
 +
 +    log::info!("waiting up to {}ms for a press on PROG", WINDOW_MS);
 +    for _ in 0..(WINDOW_MS / POLL_MS) {
-+        // Turn the pad around, take one sample, give it straight back to USB. The pad has
-+        // its pull-up on while it is an input, so a press reads low.
-+        let (port, pin) = setup_boot_pin(&iox);
-+        debug_assert!(matches!(port, IoxPort::PC) && pin == 13);
-+        let level = iox.get_gpio_pin_value(port, pin);
-+        setup_usb_pins(&iox);
-+
-+        if level == IoxValue::Low {
++        // The pad is an input with a pull-up already, so a press reads low. Nothing here
++        // writes to the pin: driving PC13 asserts SE0 and disconnects the device.
++        if iox.get_gpio_pin_value(PROG_PORT, PROG_PIN) == IoxValue::Low {
 +            low += 1;
 +            if low >= SETTLE {
 +                log::info!("press registered");

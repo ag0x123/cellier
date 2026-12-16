@@ -32,28 +32,30 @@ The press is required *after* the request is understood and *before* anything is
 so a malformed request still fails on its own merits instead of after a ten-second wait,
 and a press is never spent on a request that was going to be refused anyway.
 
-## The part that deserves suspicion
+## The part that deserved suspicion, and what it turned out to be
 
-PROG is **PC13, which is also the USB SE0 drive**. `bao1x_hal::board::dabao` says it in as
-many words: `setup_usb_pins` "side-effects the boot switch reading", `setup_boot_pin`
-"side-effects SE0". Reading the button means turning that pad into an input with its
-pull-up on, sampling it, and turning it back — with a live USB interface on the other side.
+PROG is **PC13, which is also the USB SE0 drive**, and `bao1x_hal::board::dabao` warns in
+both directions: `setup_usb_pins` "side-effects the boot switch reading", `setup_boot_pin`
+"side-effects SE0". That reads like the button cannot be sampled while USB is up. On a
+board, the opposite is true — and `services/usb-bao1x/src/main.rs:280` says why:
 
-Everything about that sequence lives in one function for exactly this reason. The pad is
-restored on every path out, including the timeout, and it is sampled every 50 ms rather
-than spun on.
+```rust
+let (se0_port, se0_pin) = bao1x_hal::board::setup_usb_pins(&iox);
+iox.set_gpio_pin_dir(se0_port, se0_pin, IoxDir::Input); // release SE0 state, allowing for enumeration
+```
 
-What is known, from the hardware notes: pressing PROG while the burner runs does not break
-USB. What is **not** known, and cannot be known without a board running this image:
-whether flipping the pad's direction mid-session has the same property. If a press ever
-drops the USB link, `POLL_MS` in `src/press.rs` is the first thing to raise and that
-function is the only place to look.
+The USB service leaves PC13 **as an input with its pull-up on**, because releasing SE0 is
+what lets the device enumerate at all. That is already exactly the configuration a button
+read wants. So the gate samples the pin and configures nothing.
 
-There is also no userspace GPIO path in `xous-core` on this branch — `setup_boot_pin` is
-called from the bootloader and `baremetal`, and the `bao1x-hal-service` client exposes ADC,
-clocks and the RTC but no pin read. The patch therefore maps the IOX block directly from
-the app through `bao1x_hal::iox::Iox`, which is what the services do. On a kernel that
-refuses an app that mapping, this needs to move behind a service call instead.
+Driving the pad is what breaks the link. An earlier version called `setup_boot_pin` to
+sample and `setup_usb_pins` to restore; the restore makes PC13 an output again, which
+asserts SE0 and **dropped the board off the bus mid-request** — no HID, no serial, no
+enumeration at all until it was replugged. Observed, not theorised. One sample and no
+configuration is both simpler and the only thing that survives.
+
+`src/press.rs` names the port and pin as its own constants rather than importing the board
+helpers, so that nothing in the file can be mistaken for pin configuration.
 
 ## Build
 
@@ -90,16 +92,18 @@ Three things the patch had to work out, none of them obvious from the error mess
   looks wedged rather than crashed. `bao1x-hal-service` has claimed that page anyway, and
   it exposes `ConfigureIox` / `GetGpioBank` over IPC; `bao1x_api::iox::IoxHal` is the
   client. That is both the correct way and the only one that works.
+- **Do not restore the pad after reading it.** See above: the restore is what asserts SE0.
 
 
-- `bao1x-hal` needs its own `board-dabao` flag to get `utralib/bao1x`, or two dozen
-  unresolved `utra::` imports come out of a crate nobody asked to change.
-- Its CSR wrappers are built on `AtomicCsr`, which only exists when **utralib** is compiled
-  with `std`. Without `utralib/std` the build fails on a type that is simply `#[cfg]`'d
-  out.
+- `bao1x-api` needs its `std` feature for the IPC client, expressed in the `require-press`
+  feature rather than on the dependency line, since `dep/feature` syntax is only legal in a
+  `[features]` table.
 
-The last two are expressed in the `require-press` feature rather than in the dependency
-line, since `dep/feature` syntax is only legal in a `[features]` table.
+Going through the HAL server also means the patch needs **no** `bao1x-hal` dependency and
+no `utralib/std`. An intermediate version pulled both in — `bao1x-hal` needs its own
+`board-dabao` flag or two dozen `utra::` imports fail to resolve, and its CSR wrappers are
+built on `AtomicCsr`, which only exists when utralib is compiled with `std`. Worth knowing
+if you ever do want the hardware path, and worth not needing.
 
 `--feature usb-bao1x/generic-hid` is not optional: without it the board comes up as the
 updater, exposing a mass-storage vdisk and **no HID interface at all**, which is how the
@@ -113,8 +117,8 @@ Not done here, by instruction. Three images are in `out/`:
 | File | What | sha256 |
 |---|---|---|
 | `loader.uf2` | bootloader | `c6a90787…81bd` |
-| `xous.uf2` | kernel and services, built with `usb-bao1x/generic-hid` | `22275e07…6267` |
-| `apps.uf2` | the burner itself, with the press gate | `03e28f68…ff43` |
+| `xous.uf2` | kernel and services, built with `usb-bao1x/generic-hid` | `4f589d22…902d` |
+| `apps.uf2` | the burner itself, with the press gate | `8030f977…2b3f` |
 
 xous-core's own instruction is to **copy all three the first time**, so loader, kernel and
 apps are at one revision; after that, `apps.uf2` alone is enough as long as the other two
