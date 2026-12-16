@@ -1,0 +1,29 @@
+{
+  "id": "webshop",
+  "title": "Webshop till",
+  "status": "community",
+  "summary": "A shop server that can issue refunds and pay its own gas, and can do nothing else with the takings.",
+  "notes": [
+    "Unverified: nobody in this repo has run a shop on it.",
+    "Refunds go only to addresses on the allowlist, so a refund to an attacker's address needs a policy change, which needs the Dabao. That makes customer-initiated refunds impossible — this fits a shop that batches refunds, not one that refunds on a click."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Shop server key" },
+    { "key": "payout", "type": "address", "label": "Payout address" },
+    { "key": "refunds", "type": "addressList", "label": "Refund addresses", "required": false },
+    { "key": "usdc", "type": "token", "chainId": 84532, "label": "USDC" }
+  ],
+  "chains": [
+    {
+      "chainId": 84532,
+      "label": "Base Sepolia",
+      "maxNativePerCall": { "value": "0" },
+      "allow": [
+        { "to": { "param": "usdc" }, "call": "transfer(address,uint256)", "why": "refund a customer or pay out takings" }
+      ],
+      "recipients": [{ "param": "payout" }, { "param": "refunds" }],
+      "caps": [{ "token": { "param": "usdc" }, "perDay": { "value": "200" }, "label": "USDC out, per day" }],
+      "limits": []
+    }
+  ]
+}

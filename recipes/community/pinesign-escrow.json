@@ -1,0 +1,37 @@
+{
+  "id": "pinesign-escrow",
+  "title": "Pine Sign escrow",
+  "status": "community",
+  "summary": "A delivery service that pays Swarm postage and settles with one counterparty.",
+  "notes": [
+    "Unverified, and written against Pine Sign as it stands rather than against a spec.",
+    "The settlement address is a single allowlist entry on purpose: a delivery service that can pay anyone is a delivery service that can be told to."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Service key" },
+    { "key": "settlement", "type": "address", "label": "Settlement address" },
+    { "key": "postageStamp", "type": "address", "chainId": 10200, "label": "PostageStamp contract" },
+    { "key": "bzz", "type": "token", "chainId": 10200, "label": "xBZZ" }
+  ],
+  "chains": [
+    {
+      "chainId": 10200,
+      "label": "Gnosis Chiado",
+      "maxNativePerCall": { "value": "0.05" },
+      "postageStamp": { "param": "postageStamp" },
+      "postageToken": { "param": "bzz" },
+      "allow": [
+        { "to": { "param": "hotKey" }, "call": "native-transfer", "why": "gas for the service" },
+        { "to": { "param": "bzz" }, "call": "approve(address,uint256)", "why": "let the stamp contract pull xBZZ" },
+        { "to": { "param": "postageStamp" }, "call": "topUp(bytes32,uint256)", "why": "keep delivery batches alive" },
+        { "to": { "param": "bzz" }, "call": "transfer(address,uint256)", "why": "settle with the counterparty" }
+      ],
+      "recipients": [{ "param": "hotKey" }, { "param": "postageStamp" }, { "param": "settlement" }],
+      "caps": [
+        { "token": "native", "perDay": { "value": "0.2" }, "label": "xDAI for gas, per day" },
+        { "token": { "param": "bzz" }, "perDay": { "value": "100" }, "label": "xBZZ, per day" }
+      ],
+      "limits": []
+    }
+  ]
+}

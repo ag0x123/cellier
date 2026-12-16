@@ -1,0 +1,29 @@
+{
+  "id": "node-operator",
+  "title": "Node operator",
+  "status": "community",
+  "summary": "Keeps a node's own key funded for gas and nothing else.",
+  "notes": [
+    "Unverified.",
+    "The simplest useful policy there is: one recipient, one asset, one cap. Worth copying as a starting point."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Server key" },
+    { "key": "nodeKey", "type": "address", "label": "The node's own address", "description": "The address that signs on chain and needs gas." }
+  ],
+  "chains": [
+    {
+      "chainId": 10200,
+      "label": "Gnosis Chiado",
+      "maxNativePerCall": { "value": "0.1" },
+      "allow": [
+        { "to": { "param": "nodeKey" }, "call": "native-transfer", "why": "keep the node in gas" }
+      ],
+      "recipients": [{ "param": "nodeKey" }],
+      "caps": [{ "token": "native", "perDay": { "value": "0.5" }, "label": "xDAI out, per day" }],
+      "limits": [
+        { "token": "native", "who": { "param": "nodeKey" }, "perDay": { "value": "0.5" } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "id": "ai-agent",
+  "title": "AI agent wallet",
+  "status": "verified",
+  "summary": "An agent that pays x402 sellers in USDC, bounded per call and per day, and can pay for nothing else.",
+  "notes": [
+    "Every seller is an allowlist entry. An agent talked into paying a new address cannot, because the address is not in the policy and the policy needs the Dabao.",
+    "The per-call ceiling is the one that matters when a prompt goes wrong; the daily cap is what bounds a bad afternoon."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Agent hot key", "description": "Printed by `cellier init`." },
+    { "key": "payout", "type": "address", "label": "Payout address" },
+    { "key": "sellers", "type": "addressList", "label": "x402 sellers", "description": "The addresses the agent may pay. Add them here, not at runtime." },
+    { "key": "usdc", "type": "token", "chainId": 84532, "label": "USDC" }
+  ],
+  "chains": [
+    {
+      "chainId": 84532,
+      "label": "Base Sepolia",
+      "maxNativePerCall": { "value": "0" },
+      "allow": [
+        { "to": { "param": "usdc" }, "call": "transfer(address,uint256)", "why": "pay a seller for a request" }
+      ],
+      "recipients": [{ "param": "sellers" }, { "param": "payout" }],
+      "caps": [{ "token": { "param": "usdc" }, "perDay": { "value": "25" }, "label": "USDC spend, per day" }],
+      "limits": [
+        { "token": { "param": "usdc" }, "who": { "param": "sellers" }, "perDay": { "value": "5" }, "label": "USDC per seller, per day" }
+      ]
+    },
+    {
+      "chainId": 10200,
+      "label": "Gnosis Chiado",
+      "maxNativePerCall": { "value": "0.02" },
+      "allow": [
+        { "to": { "param": "hotKey" }, "call": "native-transfer", "why": "top the agent up with xDAI for gas" }
+      ],
+      "recipients": [{ "param": "hotKey" }],
+      "caps": [{ "token": "native", "perDay": { "value": "0.1" }, "label": "xDAI for gas, per day" }],
+      "limits": []
+    }
+  ]
+}

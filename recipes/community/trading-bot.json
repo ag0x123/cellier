@@ -1,0 +1,33 @@
+{
+  "id": "trading-bot",
+  "title": "Trading bot",
+  "status": "community",
+  "summary": "A bot that may approve and trade on one router, with the proceeds only ever reachable at the payout address.",
+  "notes": [
+    "Unverified, and the weakest of these by design: a router call can move funds in ways a (target, selector) pair cannot describe.",
+    "The vault counts an approval against the daily cap, so an unlimited approval to the router is not possible — the approval itself would exceed the cap.",
+    "Read this one as a budget, not as a guarantee about what the router does with the budget."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Bot key" },
+    { "key": "payout", "type": "address", "label": "Payout address" },
+    { "key": "router", "type": "address", "chainId": 84532, "label": "Router" },
+    { "key": "usdc", "type": "token", "chainId": 84532, "label": "USDC" }
+  ],
+  "chains": [
+    {
+      "chainId": 84532,
+      "label": "Base Sepolia",
+      "maxNativePerCall": { "value": "0" },
+      "allow": [
+        { "to": { "param": "usdc" }, "call": "approve(address,uint256)", "why": "let the router take the amount being traded" },
+        { "to": { "param": "usdc" }, "call": "transfer(address,uint256)", "why": "move proceeds to the payout address" }
+      ],
+      "recipients": [{ "param": "router" }, { "param": "payout" }],
+      "caps": [{ "token": { "param": "usdc" }, "perDay": { "value": "1000" }, "label": "USDC committed, per day" }],
+      "limits": [
+        { "token": { "param": "usdc" }, "who": { "param": "router" }, "perDay": { "value": "1000" }, "label": "USDC approved to the router, per day" }
+      ]
+    }
+  ]
+}

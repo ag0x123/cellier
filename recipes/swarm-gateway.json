@@ -1,0 +1,51 @@
+{
+  "id": "swarm-gateway",
+  "title": "Swarm gateway",
+  "status": "verified",
+  "summary": "A gateway that keeps its own postage batches topped up and takes payment in USDC, without being able to move the money anywhere else.",
+  "notes": [
+    "The server pays its own gas, so the vault only sends it xDAI in capped amounts rather than holding a hot balance.",
+    "topUp is accepted only for batches the vault or the hot key owns; the contract reads the owner off PostageStamp and refuses the rest.",
+    "Daily caps reset at UTC midnight, not on a rolling 24 hours."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Server hot key", "description": "Printed by `cellier init` on the VPS. The only address allowed to spend." },
+    { "key": "payout", "type": "address", "label": "Payout address", "description": "Where you can withdraw to. Changing it needs the Dabao." },
+    { "key": "postageStamp", "type": "address", "chainId": 10200, "label": "PostageStamp contract", "description": "Swarm's stamp contract on this chain. Take it from Swarm's own deployment list; the vault never assumes one." },
+    { "key": "bzz", "type": "token", "chainId": 10200, "label": "xBZZ", "description": "The token PostageStamp pulls on top-up." },
+    { "key": "usdc", "type": "token", "chainId": 84532, "label": "USDC", "description": "What buyers pay in." }
+  ],
+  "chains": [
+    {
+      "chainId": 10200,
+      "label": "Gnosis Chiado",
+      "maxNativePerCall": { "value": "0.05", "label": "most xDAI the server may draw in one go" },
+      "postageStamp": { "param": "postageStamp" },
+      "postageToken": { "param": "bzz" },
+      "allow": [
+        { "to": { "param": "hotKey" }, "call": "native-transfer", "why": "send the server xDAI so it can pay its own gas" },
+        { "to": { "param": "bzz" }, "call": "approve(address,uint256)", "why": "let the stamp contract pull xBZZ when a batch is topped up" },
+        { "to": { "param": "postageStamp" }, "call": "topUp(bytes32,uint256)", "why": "keep our own postage batches alive" }
+      ],
+      "recipients": [{ "param": "hotKey" }, { "param": "postageStamp" }, { "param": "payout" }],
+      "caps": [
+        { "token": "native", "perDay": { "value": "0.2" }, "label": "xDAI for gas, per day" },
+        { "token": { "param": "bzz" }, "perDay": { "value": "50" }, "label": "xBZZ on postage, per day" }
+      ],
+      "limits": [
+        { "token": "native", "who": { "param": "hotKey" }, "perDay": { "value": "0.2" }, "label": "xDAI to the server, per day" }
+      ]
+    },
+    {
+      "chainId": 84532,
+      "label": "Base Sepolia",
+      "maxNativePerCall": { "value": "0" },
+      "allow": [
+        { "to": { "param": "usdc" }, "call": "transfer(address,uint256)", "why": "pay out earnings to the payout address" }
+      ],
+      "recipients": [{ "param": "payout" }],
+      "caps": [{ "token": { "param": "usdc" }, "perDay": { "value": "100" }, "label": "USDC out, per day" }],
+      "limits": []
+    }
+  ]
+}

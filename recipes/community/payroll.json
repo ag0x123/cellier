@@ -1,0 +1,30 @@
+{
+  "id": "payroll",
+  "title": "Payroll",
+  "status": "community",
+  "summary": "Pays a fixed list of people a fixed amount each, on a schedule the server keeps.",
+  "notes": [
+    "Unverified.",
+    "The per-address daily limit is the actual control here: the total cap alone would let the server send one person everyone's wages."
+  ],
+  "params": [
+    { "key": "hotKey", "type": "address", "label": "Payroll server key" },
+    { "key": "staff", "type": "addressList", "label": "Everyone being paid" },
+    { "key": "usdc", "type": "token", "chainId": 84532, "label": "USDC" }
+  ],
+  "chains": [
+    {
+      "chainId": 84532,
+      "label": "Base Sepolia",
+      "maxNativePerCall": { "value": "0" },
+      "allow": [
+        { "to": { "param": "usdc" }, "call": "transfer(address,uint256)", "why": "pay a wage" }
+      ],
+      "recipients": [{ "param": "staff" }],
+      "caps": [{ "token": { "param": "usdc" }, "perDay": { "value": "5000" }, "label": "total wages, per day" }],
+      "limits": [
+        { "token": { "param": "usdc" }, "who": { "param": "staff" }, "perDay": { "value": "500" }, "label": "per person, per day" }
+      ]
+    }
+  ]
+}
