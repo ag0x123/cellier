@@ -33,3 +33,4 @@ playwright-report/
 .tmp/
 .venv/
 local/dist/
+scripts/.e2e/

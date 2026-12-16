@@ -202,6 +202,62 @@ export const VAULT_ABI = [
     inputs: [{ name: 'epoch', type: 'uint256' }],
     outputs: [{ type: 'address' }],
   },
+  // The vault's own errors, so a refusal reads as "DailyCapExceeded" rather than as an
+  // undecodable selector. This is the text an operator sees when something is wrong, so
+  // it is worth carrying.
+  {
+    type: 'error',
+    name: 'CallNotAllowed',
+    inputs: [
+      { name: 'target', type: 'address' },
+      { name: 'selector', type: 'bytes4' },
+    ],
+  },
+  { type: 'error', name: 'RecipientNotAllowed', inputs: [{ name: 'recipient', type: 'address' }] },
+  { type: 'error', name: 'SelectorNotSupported', inputs: [{ name: 'selector', type: 'bytes4' }] },
+  {
+    type: 'error',
+    name: 'NativeValueTooLarge',
+    inputs: [
+      { name: 'value', type: 'uint256' },
+      { name: 'limit', type: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'NoCapForToken', inputs: [{ name: 'token', type: 'address' }] },
+  {
+    type: 'error',
+    name: 'DailyCapExceeded',
+    inputs: [
+      { name: 'token', type: 'address' },
+      { name: 'wouldBe', type: 'uint256' },
+      { name: 'cap', type: 'uint256' },
+    ],
+  },
+  {
+    type: 'error',
+    name: 'AddressCapExceeded',
+    inputs: [
+      { name: 'token', type: 'address' },
+      { name: 'who', type: 'address' },
+      { name: 'wouldBe', type: 'uint256' },
+      { name: 'cap', type: 'uint256' },
+    ],
+  },
+  { type: 'error', name: 'NotOwner', inputs: [] },
+  { type: 'error', name: 'NotHotKey', inputs: [] },
+  { type: 'error', name: 'IsFrozen', inputs: [] },
+  { type: 'error', name: 'NotFrozen', inputs: [] },
+  { type: 'error', name: 'BadSignature', inputs: [] },
+  { type: 'error', name: 'BadNonce', inputs: [{ name: 'expected', type: 'uint256' }] },
+  { type: 'error', name: 'Expired', inputs: [] },
+  { type: 'error', name: 'ZeroAddress', inputs: [] },
+  { type: 'error', name: 'ReentrantCall', inputs: [] },
+  { type: 'error', name: 'MalformedCalldata', inputs: [] },
+  { type: 'error', name: 'BatchNotOurs', inputs: [{ name: 'batchId', type: 'bytes32' }] },
+  { type: 'error', name: 'NoPendingDabao', inputs: [] },
+  { type: 'error', name: 'TimelockPending', inputs: [{ name: 'executableAt', type: 'uint256' }] },
+  { type: 'error', name: 'CallReverted', inputs: [{ name: 'returndata', type: 'bytes' }] },
+  { type: 'error', name: 'TransferFailed', inputs: [] },
   {
     type: 'function',
     name: 'allowedRecipient',
