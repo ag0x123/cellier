@@ -35,6 +35,15 @@ test('a setup code carries no secret', () => {
   }
 })
 
+test('the encoding is the same base64url everything else means by it', () => {
+  // Written out by hand because `Buffer` does not exist in a browser, so this pins it
+  // against the implementation Node ships.
+  const mine = encodeSetupCode(code)
+  const node = Buffer.from(JSON.stringify(code), 'utf8').toString('base64url')
+  assert.equal(mine, node)
+  assert.deepEqual(decodeSetupCode(node), code)
+})
+
 test('it survives whitespace from a copy-paste', () => {
   assert.doesNotThrow(() => decodeSetupCode(`  ${encodeSetupCode(code)}\n`))
 })

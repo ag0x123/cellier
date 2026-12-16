@@ -67,6 +67,9 @@ const state: State = {
 let root: HTMLElement
 let chipsRoot: HTMLElement
 let tabsRoot: HTMLElement
+/** The per-chain cards are redrawn on their own, so editing a field does not rebuild the
+ *  inputs under the cursor. */
+let chainsHost: HTMLElement | null = null
 
 export function mount(): void {
   root = document.getElementById('view')!
@@ -129,6 +132,7 @@ function renderTabs(): void {
 
 function render(): void {
   if (!root) return
+  chainsHost = null
   renderChips()
   renderTabs()
   clear(root)
@@ -270,6 +274,9 @@ function renderNew(): void {
     })
     box.addEventListener('input', () => {
       state.values[p.key] = box.value
+      // Only the cards are redrawn, never the field being typed into: rebuilding the
+      // inputs would take the cursor with them.
+      drawChains()
     })
     const hint = [p.description, p.type === 'token' ? 'Decimals are read from the token.' : null]
       .filter(Boolean)
@@ -333,12 +340,20 @@ function renderNew(): void {
     ]),
   )
 
-  // per-chain pipeline
-  for (const chainId of state.chains) {
-    root.append(chainCard(recipe, chainId))
-  }
+  chainsHost = el('div', { id: 'chains' })
+  root.append(chainsHost)
+  drawChains()
+}
 
-  if (state.chains.every((c) => state.applied[c])) root.append(setupCodeCard())
+/** Redraw the per-chain cards and the setup code from the current form. */
+function drawChains(): void {
+  const recipe = state.picked
+  if (!chainsHost || !recipe) return
+  clear(chainsHost)
+  for (const chainId of state.chains) chainsHost.append(chainCard(recipe, chainId))
+  if (state.chains.length > 0 && state.chains.every((c) => state.applied[c])) {
+    chainsHost.append(setupCodeCard())
+  }
 }
 
 function amountField(
@@ -353,6 +368,7 @@ function amountField(
   const box = input({ value: state.amounts[key] ?? fallback, inputmode: 'decimal' })
   box.addEventListener('input', () => {
     state.amounts[key] = box.value
+    drawChains()
   })
   return field(`${label} — chain ${chainId}`, box)
 }

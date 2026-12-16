@@ -24,8 +24,14 @@ export function clear(node: Element): void {
   while (node.firstChild) node.firstChild.remove()
 }
 
+let fieldSeq = 0
+
+/** A labelled control. The label is wired to the input with `for`/`id` so the field can be
+ *  found by its name — by a screen reader, and by the browser test. */
 export function field(label: string, input: HTMLElement, hint?: string): HTMLElement {
-  const wrap = el('div', {}, [el('label', {}, [label]), input])
+  const id = input.id || `f${++fieldSeq}`
+  input.id = id
+  const wrap = el('div', {}, [el('label', { for: id }, [label]), input])
   if (hint) wrap.append(text('p', hint, 'hint'))
   return wrap
 }

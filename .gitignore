@@ -35,3 +35,6 @@ playwright-report/
 local/dist/
 scripts/.e2e/
 scripts/.dabao/
+local/e2e-ui/.state.json
+local/playwright-report/
+local/test-results/

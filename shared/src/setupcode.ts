@@ -14,18 +14,23 @@ export class SetupCodeError extends Error {}
  */
 export function encodeSetupCode(code: SetupCode): string {
   validate(code)
-  const json = JSON.stringify(code)
-  return Buffer.from(json, 'utf8').toString('base64url')
+  return base64url(new TextEncoder().encode(JSON.stringify(code)))
 }
 
 export function decodeSetupCode(s: string): SetupCode {
   let parsed: unknown
   try {
-    parsed = JSON.parse(Buffer.from(s.trim(), 'base64url').toString('utf8'))
+    parsed = JSON.parse(new TextDecoder().decode(unbase64url(s.trim())))
   } catch {
     throw new SetupCodeError('this is not a setup code')
   }
   const code = parsed as SetupCode
+  validate(code)
+  return code
+}
+
+/** Check a setup code that is already an object, such as one read back off disk. */
+export function validateSetupCode(code: SetupCode): SetupCode {
   validate(code)
   return code
 }
@@ -69,4 +74,50 @@ function validate(code: SetupCode): void {
       }
     }
   }
+}
+
+// --- base64url -------------------------------------------------------------------
+//
+// Written out rather than reached for, because `Buffer` does not exist in a browser and
+// `btoa` mangles anything outside latin-1. Both halves of this project read these codes:
+// the UI makes them and the server CLI takes them, so it has to be the same transform in
+// both places.
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+function base64url(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!
+    const b = bytes[i + 1]
+    const c = bytes[i + 2]
+    out += ALPHABET[a >> 2]
+    out += ALPHABET[((a & 3) << 4) | ((b ?? 0) >> 4)]
+    if (b === undefined) break
+    out += ALPHABET[((b & 15) << 2) | ((c ?? 0) >> 6)]
+    if (c === undefined) break
+    out += ALPHABET[c & 63]
+  }
+  return out
+}
+
+function unbase64url(s: string): Uint8Array {
+  // Padding is accepted on the way in, since a code may have been through something that
+  // added it, but never produced.
+  const clean = s.replace(/=+$/, '')
+  const out = new Uint8Array(Math.floor((clean.length * 6) / 8))
+  let bits = 0
+  let acc = 0
+  let at = 0
+  for (const ch of clean) {
+    const v = ALPHABET.indexOf(ch)
+    if (v < 0) throw new SetupCodeError('this is not a setup code')
+    acc = (acc << 6) | v
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      out[at++] = (acc >> bits) & 0xff
+    }
+  }
+  return out.subarray(0, at)
 }
