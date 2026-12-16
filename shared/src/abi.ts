@@ -188,6 +188,30 @@ export const VAULT_ABI = [
     outputs: [{ type: 'uint256' }],
   },
   { type: 'function', name: 'domainSeparator', stateMutability: 'view', inputs: [], outputs: [{ type: 'bytes32' }] },
+  {
+    type: 'function',
+    name: 'postageStamp',
+    stateMutability: 'view',
+    inputs: [{ name: 'epoch', type: 'uint256' }],
+    outputs: [{ type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'postageToken',
+    stateMutability: 'view',
+    inputs: [{ name: 'epoch', type: 'uint256' }],
+    outputs: [{ type: 'address' }],
+  },
+  {
+    type: 'function',
+    name: 'allowedRecipient',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'epoch', type: 'uint256' },
+      { name: 'recipient', type: 'address' },
+    ],
+    outputs: [{ type: 'bool' }],
+  },
 ] as const
 
 export const FACTORY_ABI = [
@@ -245,6 +269,16 @@ export const ERC20_ABI = [
     name: 'balanceOf',
     stateMutability: 'view',
     inputs: [{ name: 'who', type: 'address' }],
+    outputs: [{ type: 'uint256' }],
+  },
+  {
+    type: 'function',
+    name: 'allowance',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'owner', type: 'address' },
+      { name: 'spender', type: 'address' },
+    ],
     outputs: [{ type: 'uint256' }],
   },
   { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },

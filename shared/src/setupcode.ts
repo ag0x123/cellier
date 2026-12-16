@@ -60,5 +60,13 @@ function validate(code: SetupCode): void {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
       throw new SetupCodeError(`rpc for chain ${c.chainId} must be http(s)`)
     }
+
+    for (const a of c.assets ?? []) {
+      if (!isAddress(a.address)) throw new SetupCodeError(`bad token address on chain ${c.chainId}`)
+      a.address = getAddress(a.address)
+      if (!Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 36) {
+        throw new SetupCodeError(`bad decimals for ${a.symbol} on chain ${c.chainId}`)
+      }
+    }
   }
 }

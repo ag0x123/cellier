@@ -1,0 +1,13 @@
+{
+  "name": "@cellier/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "cellier": "./cellier" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": { "@cellier/shared": "0.1.0", "viem": "2.21.54" },
+  "devDependencies": { "typescript": "5.6.3", "tsx": "4.19.2", "@types/node": "22.9.0" }
+}

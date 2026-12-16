@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+// Entry point for the VPS. Runs the built CLI if it is there, and the TypeScript
+// directly if it is not, so a freshly cloned checkout works before `npm run build`.
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const built = new URL('./dist/index.js', import.meta.url)
+if (existsSync(fileURLToPath(built))) {
+  await import(built.href)
+} else {
+  const { register } = await import('node:module')
+  try {
+    register('tsx/esm', import.meta.url)
+  } catch {
+    console.error('cellier: run `npm install` and `npm run build` first')
+    process.exit(1)
+  }
+  await import(new URL('./src/index.ts', import.meta.url).href)
+}

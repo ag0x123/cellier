@@ -77,7 +77,11 @@ function isTokenValue(v: unknown): v is TokenValue {
 function resolve(ref: Ref, values: ParamValues, what: string): `0x${string}`[] {
   if (typeof ref === 'string') {
     if (ref === 'native') return [ZERO_ADDRESS]
-    if (!isAddress(ref)) throw new RecipeError(`${what}: ${ref} is not an address`)
+    // Not strict: a recipe may carry a lowercase literal, and the checksum is restored
+    // by `getAddress` on the way out.
+    if (!isAddress(ref, { strict: false })) {
+      throw new RecipeError(`${what}: ${ref} is not an address`)
+    }
     return [getAddress(ref)]
   }
   const v = values[ref.param]

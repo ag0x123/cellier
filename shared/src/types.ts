@@ -58,6 +58,11 @@ export type SetupCode = {
     rpc: string
     vault: `0x${string}`
     policyHash: `0x${string}`
+    /**
+     * Only so `cellier status` can print "12.5 USDC left today" instead of a raw
+     * integer against an address. Nothing is authorised by this list.
+     */
+    assets?: { address: `0x${string}`; symbol: string; decimals: number }[]
   }[]
 }
 

@@ -28,3 +28,7 @@ target/
 .DS_Store
 test-results/
 playwright-report/
+
+# scratch space for smoke runs
+.tmp/
+.venv/
