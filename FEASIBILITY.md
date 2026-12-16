@@ -1,8 +1,9 @@
 # Cellier V1 — feasibility
 
-Written before any code, from a read-only check of this machine, `../dabao` and the
+Written **before any code**, from a read-only check of this machine, `../dabao` and the
 upstream repos. Every claim here is something a command printed; anything unverified is
-marked as such.
+marked as such. It is kept as the record of what was known at the start — for what was
+actually built, and for the estimates against the outcome, see [README.md](README.md).
 
 ## Environment, as found
 
